@@ -54,6 +54,8 @@ Each section must contain the keyword ``type`` that is one of the refinement typ
 
 The parameters for the subsections are determined by the type of refinement being performed.
 
+.. _inputs_static_refinement:
+
 Refinement using Cartesian boxes
 ````````````````````````````````
 
@@ -72,51 +74,6 @@ Example::
    The text file that contains a list of bounding boxes used to perform
    refinement at various levels.
 
-Refinement using field error criteria
-`````````````````````````````````````
-
-Example::
-
-  tagging.f1.type = FieldRefinement
-  tagging.f1.field_name = density
-  tagging.f1.grad_error = 0.1. 0.1 0.1
-  tagging.f1.box_lo = 10.0 10.0 10.0
-  tagging.f1.box_hi = 20.0 20.0 20.0
-
-.. input_param:: tagging.FieldRefinement.field_name
-
-   **type:** String, required
-
-   The name of the field used to tag cells
-
-.. input_param:: tagging.FieldRefinement.field_error
-
-   **type:** Vector<Real>, optional
-
-   List of field error values at each level. The user must specify a value for
-   each level desired.
-
-.. input_param:: tagging.FieldRefinement.grad_error
-
-   **type:** Vector<Real>, optional
-
-   List of gradient error values at each level. The user must specify a value for
-   each level desired.
-
-.. input_param:: tagging.FieldRefinement.box_lo
-
-   **type:** Vector<Real>, optional
-
-   List of the low corner values for a bounding box where the tagging
-   will be active. By default the bounding box will span the entire domain.
-
-.. input_param:: tagging.FieldRefinement.box_hi
-
-   **type:** Vector<Real>, optional
-
-   List of the high corner values for a bounding box where the tagging
-   will be active. By default the bounding box will span the entire domain.
-
 Refinement using geometry
 `````````````````````````
 
@@ -124,6 +81,7 @@ This section controls refinement using pre-defined geometric shapes. Currently,
 two options are supported: 1. ``box`` -- refines the region inside a hexahedral
 block, 2. ``cylinder`` -- refines the region inside a cylindrical block, and
 3. ``udf`` -- refines along an analytical function depending on time and spatial coordinate.
+With the exception of the ``udf`` able to prescribe temporal variations, geometry-based refinement is static.
 
 .. input_param:: tagging.GeometryRefinement.shapes
 
@@ -131,7 +89,7 @@ block, 2. ``cylinder`` -- refines the region inside a cylindrical block, and
 
    Names of the input subsections that define specific geometries for refinement.
 
-.. input_param:: tagging.GeoemtryRefinement.level
+.. input_param:: tagging.GeometryRefinement.level
 
    **type:**  Integer, optional, default: -1
 
@@ -257,6 +215,180 @@ are ``t``, ``x``, ``y``, and ``z``.
    List of the high corner values for a bounding box where the tagging
    will be active. By default the bounding box will span the entire domain.
 
+Actuator-following refinement
+`````````````````````````````
+
+``ActuatorRefinement`` maintains rotor-aligned cylindrical refinement regions
+around selected actuator models. A selected ``ActuatorSector`` contributes one
+cylinder. A selected ``Drone`` contributes one cylinder for each child rotor;
+overlapping cylinders are combined by the normal AMR tagging operation.
+
+The cylinder center and axis follow the prescribed rotor-hub position and
+rotor normal. ``forward`` always means the positive rotor-normal direction and
+``backward`` means the negative direction. These names are geometric and do
+not imply upstream or downstream.
+
+For example, the following applies one configuration to every rotor belonging
+to drones ``Q1`` and ``Q2``::
+
+  tagging.labels = rotor_tracking
+  tagging.rotor_tracking.type = ActuatorRefinement
+  tagging.rotor_tracking.actuator_labels = Q1 Q2
+  tagging.rotor_tracking.min_level = 0
+  tagging.rotor_tracking.max_level = 1
+  tagging.rotor_tracking.radial_padding_epsilon = 3.0
+  tagging.rotor_tracking.forward_padding_diameter = 1.0
+  tagging.rotor_tracking.backward_padding_diameter = 0.5
+
+``min_level`` and ``max_level`` identify levels on which cells are tagged, so
+``max_level`` must be less than ``amr.max_level``.
+
+.. input_param:: tagging.ActuatorRefinement.actuator_labels
+
+   **type:** List of strings, mandatory
+
+   Top-level labels from ``Actuator.labels``. Each label must identify an
+   ``ActuatorSector`` or ``Drone``. Selecting a drone automatically selects all
+   child rotors.
+
+.. input_param:: tagging.ActuatorRefinement.min_level
+
+   **type:** Integer, optional, default = 0
+
+   Lowest mesh level on which this criterion tags cells.
+
+.. input_param:: tagging.ActuatorRefinement.max_level
+
+   **type:** Integer, optional, default = ``amr.max_level - 1``
+
+   Highest mesh level on which this criterion tags cells.
+
+.. input_param:: tagging.ActuatorRefinement.radial_padding_epsilon
+
+   **type:** Real number, optional, default = 3.0
+
+   Additional cylinder radius as a multiple of the rotor's maximum Gaussian
+   width. The total radius also includes the physical rotor radius.
+
+.. input_param:: tagging.ActuatorRefinement.radial_padding
+
+   **type:** Real number, optional, default = 0.0
+
+   Additional cylinder radius in meters.
+
+.. input_param:: tagging.ActuatorRefinement.axial_padding_epsilon
+
+   **type:** Real number, optional, default = 3.0
+
+   Cylinder extent on both sides of the rotor plane as a multiple of maximum
+   Gaussian width. A side-specific epsilon input overrides this value on that
+   side.
+
+.. input_param:: tagging.ActuatorRefinement.axial_padding_diameter
+
+   **type:** Real number, optional
+
+   Cylinder extent on both sides of the rotor plane in rotor-diameter units. A
+   side-specific diameter input overrides this value on that side.
+
+.. input_param:: tagging.ActuatorRefinement.axial_padding
+
+   **type:** Real number, optional, default = 0.0
+
+   Cylinder extent in meters on both sides of the rotor plane. A side-specific
+   absolute input overrides this value on that side.
+
+.. input_param:: tagging.ActuatorRefinement.forward_padding_epsilon
+
+   **type:** Real number, optional
+
+   Forward extent as a multiple of maximum Gaussian width. If omitted,
+   ``axial_padding_epsilon`` is used.
+
+.. input_param:: tagging.ActuatorRefinement.backward_padding_epsilon
+
+   **type:** Real number, optional
+
+   Backward extent as a multiple of maximum Gaussian width. If omitted,
+   ``axial_padding_epsilon`` is used.
+
+.. input_param:: tagging.ActuatorRefinement.forward_padding_diameter
+
+   **type:** Real number, optional
+
+   Forward extent in rotor-diameter units. If omitted,
+   ``axial_padding_diameter`` is used.
+
+.. input_param:: tagging.ActuatorRefinement.backward_padding_diameter
+
+   **type:** Real number, optional
+
+   Backward extent in rotor-diameter units. If omitted,
+   ``axial_padding_diameter`` is used.
+
+.. input_param:: tagging.ActuatorRefinement.forward_padding
+
+   **type:** Real number, optional
+
+   Forward extent in meters. If omitted, ``axial_padding`` is used.
+
+.. input_param:: tagging.ActuatorRefinement.backward_padding
+
+   **type:** Real number, optional
+
+   Backward extent in meters. If omitted, ``axial_padding`` is used.
+
+Axial epsilon, diameter, and absolute inputs are mutually exclusive. Specify
+only one unit family for a refinement criterion. Within that family, a shared
+``axial_padding_*`` value can be combined with forward and backward overrides.
+If no axial input is supplied, both sides default to ``3 epsilon``.
+
+
+Refinement using field error criteria
+`````````````````````````````````````
+
+Example::
+
+  tagging.f1.type = FieldRefinement
+  tagging.f1.field_name = density
+  tagging.f1.grad_error = 0.1 0.1 0.1
+  tagging.f1.box_lo = 10.0 10.0 10.0
+  tagging.f1.box_hi = 20.0 20.0 20.0
+
+.. input_param:: tagging.FieldRefinement.field_name
+
+   **type:** String, required
+
+   The name of the field used to tag cells
+
+.. input_param:: tagging.FieldRefinement.field_error
+
+   **type:** Vector<Real>, optional
+
+   List of field error values at each level. The user must specify a value for
+   each level desired.
+
+.. input_param:: tagging.FieldRefinement.grad_error
+
+   **type:** Vector<Real>, optional
+
+   List of gradient error values at each level. The user must specify a value for
+   each level desired.
+
+.. input_param:: tagging.FieldRefinement.box_lo
+
+   **type:** Vector<Real>, optional
+
+   List of the low corner values for a bounding box where the tagging
+   will be active. By default the bounding box will span the entire domain.
+
+.. input_param:: tagging.FieldRefinement.box_hi
+
+   **type:** Vector<Real>, optional
+
+   List of the high corner values for a bounding box where the tagging
+   will be active. By default the bounding box will span the entire domain.
+
 
 Refinement using Q-Criterion
 `````````````````````````````````````
@@ -287,25 +419,54 @@ Example::
    the cell is tagged for refinement.
    The user must specify a value for each level desired.
 
-.. _inputs_static_refinement:
+Combining refinement criteria with logical operators
+````````````````````````````````````````````````````
 
-Static refinement
-`````````````````
+.. input_param:: tagging.<label>.operator
 
-This section is for controlling the static mesh refinement of the
-grid. This is done a bit differently than the tagging criteria above
-in that an external file species the refinement regions.
+   **type:** String, optional, default: ``or``
 
-.. input_param:: tagging.static_refinement 
+   Logical operator used to combine the tags generated by this criterion with
+   the existing tag state from previously applied criteria. The operators
+   are applied in the order of the labels specified in :input_param:`tagging.labels`.
 
-   **type:** Boolean, optional, default = false
-   
-   Static refinement with Cartesian-aligned bounding boxes. 
-   
-.. input_param:: tagging.static_refinement_def
+   Allowed values are:
 
-   **type:** String
-   
-   Static refinement with Cartesian-aligned bounding boxes input file name. 
-   
+================== ====================================================================
+``and``            Keep cells tagged only where both previous and current are tagged
+``or``             Tag cells where either previous or current is tagged
+``and_not``        Keep cells tagged where previous is tagged and current is not tagged
+``or_not``         Tag cells where previous is tagged or current is not tagged
+================== ====================================================================
 
+   Note: Some refinement criteria may restrict supported operators (e.g., ``CartBoxRefinement`` currently only supports ``or``).
+
+   In this context, previous refers to the tag state resulting from all criteria applied
+   before the current one.
+
+Example::
+
+  tagging.labels = base hole geometry
+
+  tagging.base.type = CartBoxRefinement
+  tagging.base.operator = or
+  tagging.base.static_refinement_def = static_box.txt
+
+  tagging.hole.type = GeometryRefinement
+  tagging.hole.operator = and_not
+  tagging.hole.shapes = c1
+  tagging.hole.c1.type = cylinder
+  tagging.hole.c1.start = 500.0 500.0 250.0
+  tagging.hole.c1.end = 500.0 500.0 750.0
+  tagging.hole.c1.outer_radius = 300.0
+
+  tagging.geometry.type = FieldRefinement
+  tagging.geometry.operator = and
+  tagging.geometry.field_name = density
+  tagging.geometry.grad_error = 0.1 0.1 0.1
+
+In this example, ``base`` creates an initial tagged region.
+It is always best to start with an ``or`` operator for the initial tag.
+Then, ``hole`` removes cells inside the cylinder from that region (using ``and_not``).
+Finally, ``geometry`` adds field-based tags into the region (using ``and``)
+that has been defined by ``base`` and modified by ``hole``.

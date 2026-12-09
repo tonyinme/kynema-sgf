@@ -278,7 +278,7 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real volume_intercept(
     const amrex::Real b3,
     const amrex::Real volF)
 {
-    amrex::Real const_tiny = std::numeric_limits<amrex::Real>::epsilon();
+    constexpr amrex::Real tiny = std::numeric_limits<amrex::Real>::epsilon();
     // (1) "order coefficients: m1<m2<m3"
     // (2) "get ranges: V1<V2<v3"
     // (3) "limit ch (0.d0 < ch < 0.5d0)"
@@ -300,19 +300,20 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real volume_intercept(
     }
 
     amrex::Real m12 = m1 + m2;
-    amrex::Real pr = amrex::max<amrex::Real>(6.0_rt * m1 * m2 * m3, const_tiny);
+    amrex::Real pr = amrex::max<amrex::Real>(6.0_rt * m1 * m2 * m3, tiny);
     amrex::Real V1 = m1 * m1 * m1 / pr;
-    amrex::Real V2 = V1 + (0.5_rt * (m2 - m1) / m3);
+    amrex::Real V2 = V1 + (0.5_rt * (m2 - m1) / (m3 + tiny));
 
     amrex::Real mm, V3;
     if (m3 < m12) {
         mm = m3;
-        V3 = (m3 * m3 * (3.0_rt * m12 - m3) + m1 * m1 * (m1 - 3.0_rt * m3) +
-              m2 * m2 * (m2 - 3.0_rt * m3)) /
+        V3 = ((m3 * m3 * ((3.0_rt * m12) - m3)) +
+              (m1 * m1 * (m1 - (3.0_rt * m3))) +
+              (m2 * m2 * (m2 - (3.0_rt * m3)))) /
              pr;
     } else {
         mm = m12;
-        V3 = 0.5_rt * mm / m3;
+        V3 = 0.5_rt * mm / (m3 + tiny);
     }
 
     amrex::Real ch = amrex::min<amrex::Real>(volF, 1.0_rt - volF);
@@ -325,26 +326,27 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real volume_intercept(
                 (m1 + std::sqrt((m1 * m1) + (8.0_rt * m2 * m3 * (ch - V1))));
     } else if (ch < V3) {
         p = 2.0_rt * m1 * m2;
-        q = 1.5_rt * m1 * m2 * (m12 - 2.0_rt * m3 * ch);
-        p12 = std::sqrt(p);
-        teta =
-            std::acos(
-                q / (p * p12 + std::numeric_limits<amrex::Real>::epsilon())) /
-            3.0_rt;
+        q = 1.5_rt * m1 * m2 * (m12 - (2.0_rt * m3 * ch));
+        p12 = std::sqrt(amrex::max(0.0_rt, p));
+        teta = std::acos(
+                   amrex::max(
+                       -1.0_rt, amrex::min(1.0_rt, q / ((p * p12) + tiny)))) /
+               3.0_rt;
         cs = std::cos(teta);
-        alpha = (p12 * (std::sqrt(3.0_rt * (1.0_rt - cs * cs)) - cs)) + m12;
+        alpha = (p12 * (std::sqrt(3.0_rt * (1.0_rt - (cs * cs))) - cs)) + m12;
     } else if (m12 < m3) {
         alpha = (m3 * ch) + (0.5_rt * mm);
     } else {
         p = (m1 * (m2 + m3)) + (m2 * m3) - 0.25_rt;
         q = 1.5_rt * m1 * m2 * m3 * (0.5_rt - ch);
-        p12 = std::sqrt(p);
-        teta =
-            std::acos(
-                q / (p * p12 + std::numeric_limits<amrex::Real>::epsilon())) /
-            3.0_rt;
+        p12 = std::sqrt(amrex::max(0.0_rt, p));
+        teta = std::acos(
+                   amrex::max(
+                       -1.0_rt, amrex::min(1.0_rt, q / ((p * p12) + tiny)))) /
+               3.0_rt;
         cs = std::cos(teta);
-        alpha = (p12 * (std::sqrt(3.0_rt * (1.0_rt - cs * cs)) - cs)) + 0.5_rt;
+        alpha =
+            (p12 * (std::sqrt(3.0_rt * (1.0_rt - (cs * cs))) - cs)) + 0.5_rt;
     }
 
     if (volF > 0.5_rt) {
@@ -370,7 +372,7 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real cut_volume(
     const amrex::Real r0,
     const amrex::Real dr0)
 {
-    const amrex::Real const_tiny = std::numeric_limits<amrex::Real>::epsilon();
+    constexpr amrex::Real tiny = std::numeric_limits<amrex::Real>::epsilon();
     amrex::Real al;
 
     // move origin to x0
@@ -383,7 +385,8 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real cut_volume(
 
     // normalized equation: m1*y1 + m2*y2 + m3*y3 = alh, with 0 <= m1 <= m2 <=
     // m3 the problem is then solved again in the unit cube
-    amrex::Real tmp = (std::abs(m1) * dr0) + std::abs(m2) + std::abs(m3);
+    amrex::Real tmp = amrex::max<amrex::Real>(
+        tiny, (std::abs(m1) * dr0) + std::abs(m2) + std::abs(m3));
     amrex::Real n1 = std::abs(m1) / tmp; // need positive coefficients
     amrex::Real n2 = std::abs(m2) / tmp;
     amrex::Real n3 = std::abs(m3) / tmp;
@@ -425,19 +428,20 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real cut_volume(
             v = a * a * a / (6.0_rt * vm1 * vm2 * vm3);
         } else if (a < vm2) {
             v = (a * (a - vm1) / (2.0_rt * vm2 * vm3)) +
-                (vm1 * vm1 / (6.0_rt * vm2 * vm3 + const_tiny));
+                (vm1 * vm1 / ((6.0_rt * vm2 * vm3) + tiny));
         } else if (a < amrex::min(vm12, vm3)) {
-            v = (a * a * (3.0_rt * vm12 - a) + vm1 * vm1 * (vm1 - 3.0_rt * a) +
-                 vm2 * vm2 * (vm2 - 3.0_rt * a)) /
+            v = ((a * a * ((3.0_rt * vm12) - a)) +
+                 (vm1 * vm1 * (vm1 - (3.0_rt * a))) +
+                 (vm2 * vm2 * (vm2 - (3.0_rt * a)))) /
                 (6.0_rt * vm1 * vm2 * vm3);
         } else if (vm3 < vm12) {
-            v = (a * a * (3.0_rt - 2.0_rt * a) +
-                 vm1 * vm1 * (vm1 - 3.0_rt * a) +
-                 vm2 * vm2 * (vm2 - 3.0_rt * a) +
-                 vm3 * vm3 * (vm3 - 3.0_rt * a)) /
+            v = ((a * a * (3.0_rt - (2.0_rt * a))) +
+                 (vm1 * vm1 * (vm1 - (3.0_rt * a))) +
+                 (vm2 * vm2 * (vm2 - (3.0_rt * a))) +
+                 (vm3 * vm3 * (vm3 - (3.0_rt * a)))) /
                 (6.0_rt * vm1 * vm2 * vm3);
         } else {
-            v = (a - 0.5_rt * vm12) / vm3;
+            v = (a - (0.5_rt * vm12)) / vm3;
         }
     }
 
@@ -482,7 +486,8 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void fit_plane(
         invz = -1.0_rt;
     }
 
-    amrex::Real mm2 = mx + my + mz;
+    amrex::Real mm2 = amrex::max<amrex::Real>(
+        std::numeric_limits<amrex::Real>::epsilon(), mx + my + mz);
     mx = mx / mm2;
     my = my / mm2;
     mz = mz / mm2;
@@ -498,13 +503,45 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void fit_plane(
             amrex::min<amrex::Real>(0.0_rt, mz);
 }
 
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void fit_plane(
+    const int i,
+    const int j,
+    const int k,
+    const int ibdy,
+    const int jbdy,
+    const int kbdy,
+    amrex::Array4<amrex::Real const> const& volfrac,
+    amrex::Real& mx,
+    amrex::Real& my,
+    amrex::Real& mz,
+    amrex::Real& alpha)
+{
+    youngs_finite_difference_normal_neumann(
+        i, j, k, ibdy, jbdy, kbdy, volfrac, mx, my, mz);
+
+    amrex::Real norm = std::abs(mx) + std::abs(my) + std::abs(mz);
+    if (norm <= std::numeric_limits<amrex::Real>::epsilon()) {
+        mx = -1.0_rt;
+        my = 0.0_rt;
+        mz = 0.0_rt;
+        norm = 1.0_rt;
+    }
+    mx /= norm;
+    my /= norm;
+    mz /= norm;
+    alpha = volume_intercept(
+        std::abs(mx), std::abs(my), std::abs(mz), volfrac(i, j, k));
+    alpha += amrex::min(0.0_rt, mx) + amrex::min(0.0_rt, my) +
+             amrex::min(0.0_rt, mz);
+}
+
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE bool interface_band(
     const int i,
     const int j,
     const int k,
     amrex::Array4<amrex::Real const> const& volfrac,
     const int n_band = 1,
-    const amrex::Real tiny = constants::TIGHT_TOL)
+    const amrex::Real vof_tol = constants::VOF_TOL)
 {
     // n_band must be <= number of vof ghost cells (3)
 
@@ -518,13 +555,13 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE bool interface_band(
                 amrex::Real VOF = volfrac(i + ii, j + jj, k + kk);
                 VOF_max = amrex::max<amrex::Real>(VOF_max, VOF);
                 VOF_min = amrex::min<amrex::Real>(VOF_min, VOF);
-                if (VOF < 1.0_rt - tiny && VOF > tiny) {
+                if (VOF < 1.0_rt - vof_tol && VOF > vof_tol) {
                     VOF_mid = true;
                 }
             }
         }
     }
-    return (std::abs(VOF_max - VOF_min) > tiny || VOF_mid);
+    return (std::abs(VOF_max - VOF_min) > vof_tol || VOF_mid);
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real levelset_to_vof(
@@ -539,7 +576,18 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real levelset_to_vof(
     mx = std::abs(mx / 32.0_rt);
     my = std::abs(my / 32.0_rt);
     mz = std::abs(mz / 32.0_rt);
-    amrex::Real normL1 = (mx + my + mz);
+    const amrex::Real norm_raw = (mx + my + mz);
+    if (norm_raw <= std::numeric_limits<amrex::Real>::epsilon()) {
+        const amrex::Real phi_ijk = phi(i, j, k);
+        if (phi_ijk < -eps) {
+            return 0.0_rt;
+        }
+        if (phi_ijk > eps) {
+            return 1.0_rt;
+        }
+        return 0.5_rt;
+    }
+    amrex::Real normL1 = norm_raw;
     mx = mx / normL1;
     my = my / normL1;
     mz = mz / normL1;

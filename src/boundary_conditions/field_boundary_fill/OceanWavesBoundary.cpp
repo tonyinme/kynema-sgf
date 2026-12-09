@@ -30,14 +30,13 @@ void OceanWavesBoundary::post_init_actions()
 {
     BL_PROFILE("kynema-sgf::OceanWavesBoundary::post_init_actions");
     m_repo.get_field("velocity")
-        .register_fill_patch_op<OceanWavesFillInflow>(m_mesh, m_time, *this);
+        .add_fill_patch_op<OceanWavesFillInflow>(m_mesh, m_time, *this);
     m_vof_exists = m_repo.field_exists("vof");
     if (m_vof_exists) {
-        m_repo.get_field("vof").register_fill_patch_op<OceanWavesFillInflow>(
+        m_repo.get_field("vof").add_fill_patch_op<OceanWavesFillInflow>(
             m_mesh, m_time, *this);
-        m_repo.get_field("density")
-            .register_fill_patch_op<OceanWavesFillInflow>(
-                m_mesh, m_time, *this);
+        m_repo.get_field("density").add_fill_patch_op<OceanWavesFillInflow>(
+            m_mesh, m_time, *this);
     }
 
     m_terrain_exists = m_repo.int_field_exists("terrain_blank");
@@ -64,6 +63,15 @@ void OceanWavesBoundary::pre_advance_work()
     const amrex::Real adv_bdy_time =
         0.5_rt * (m_time.current_time() + m_time.new_time());
     record_boundary_data_time(adv_bdy_time);
+}
+
+bool OceanWavesBoundary::provides_inflow_values(
+    const Field& field, const amrex::Orientation ori) const
+{
+    const auto bct = field.bc_type()[ori];
+    // Velocity is liquid-only; density blends with the base fill.
+    return m_repo.field_exists("vof") && field.name() == "vof" &&
+           (bct == BC::mass_inflow || bct == BC::mass_inflow_outflow);
 }
 
 void OceanWavesBoundary::pre_predictor_work()
@@ -128,7 +136,7 @@ void OceanWavesBoundary::set_velocity(
             amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
                 const amrex::IntVect iv{i, j, k};
                 for (int n = 0; n < numcomp; n++) {
-                    if (targ_vof(iv) > constants::TIGHT_TOL) {
+                    if (targ_vof(iv) > constants::VOF_TOL) {
                         arr(iv, dcomp + n) = targ_arr(iv, orig_comp + n);
                     }
                     if (terrain_and_vof_exist) {
@@ -140,7 +148,10 @@ void OceanWavesBoundary::set_velocity(
                     }
                 }
             });
+            utils::extend_boundary_ghost_layers(bx, arr, ori, dcomp, numcomp);
         }
+        utils::fill_transverse_ghosts(
+            mfab, geom, fld.bcrec(), ori, dcomp, mfab.nComp(), orig_comp);
     }
 }
 
@@ -183,7 +194,9 @@ void OceanWavesBoundary::set_vof(
             amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
                 arr(i, j, k) = targ_arr(i, j, k);
             });
+            utils::extend_boundary_ghost_layers(bx, arr, ori, 0, 1);
         }
+        utils::fill_transverse_ghosts(mfab, geom, fld.bcrec(), ori, 0, 1);
     }
 }
 
@@ -234,7 +247,9 @@ void OceanWavesBoundary::set_density(
                 arr(i, j, k) = (targ_vof(i, j, k) * rho1) +
                                ((1.0_rt - targ_vof(i, j, k)) * arr(i, j, k));
             });
+            utils::extend_boundary_ghost_layers(bx, arr, ori, 0, 1);
         }
+        utils::fill_transverse_ghosts(mfab, geom, fld.bcrec(), ori, 0, 1);
     }
 }
 
@@ -305,7 +320,7 @@ void OceanWavesBoundary::set_inflow_sibling_velocity(
                         amrex::IntVect cc_iv = {i, j, k};
                         cc_iv += shift_to_cc;
 
-                        if (targ_vof(cc_iv) > constants::TIGHT_TOL) {
+                        if (targ_vof(cc_iv) > constants::VOF_TOL) {
                             marr(i, j, k, 0) = targ_arr(cc_iv, fdir);
                         }
                         if (terrain_and_vof_exist) {

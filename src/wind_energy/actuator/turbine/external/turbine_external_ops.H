@@ -37,9 +37,8 @@ void read_ops(datatype& data, const utils::ActParser& pp)
     tf.num_blades = tdata.num_blades;
     tf.num_pts_blade = tdata.num_pts_blade;
     tf.num_pts_tower = tdata.num_pts_tower;
-    tf.dt_cfd = data.sim().time().delta_t();
-
     const auto& time = data.sim().time();
+    tf.dt_cfd = time.delta_t();
     tf.chkpt_interval = time.chkpt_interval();
 }
 
@@ -50,7 +49,9 @@ void external_determine_influenced_procs(datatype& data)
     info.procs =
         utils::determine_influenced_procs(data.sim().mesh(), info.bound_box);
 
-    AMREX_ALWAYS_ASSERT(info.root_proc > -1);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        info.root_proc > -1,
+        "info.root_proc = " + std::to_string(info.root_proc));
     // During regrid, the influenced processes might have changed and might
     // no longer include the root proc. We insert it back to ensure that it
     // is always present on the list.
@@ -103,7 +104,7 @@ void init_data_op(datatype& data)
     amrex::ParallelDescriptor::Comm_dup(
         amrex::ParallelDescriptor::Communicator(), tdata.tcomm);
 
-    amrex::Array<int, 5> sz_info = {0, 0, 0, 0, 0};
+    amrex::Array<int, 6> sz_info = {0, 0, 0, 0, 0, 0};
     if (info.is_root_proc) {
         tdata.ext_ptr->init_turbine(tdata.ext_data.tid_local);
 
@@ -113,6 +114,7 @@ void init_data_op(datatype& data)
         sz_info[2] = tf.length_fluid_velocity(0);
         sz_info[3] = tf.num_pts_tower;
         sz_info[4] = tf.num_vel_pts_blade();
+        sz_info[5] = tdata.ext_ptr->offset_velocity_points();
     }
 
     // Broadcast data to everyone
@@ -127,6 +129,7 @@ void init_data_op(datatype& data)
         data.grid().resize(sz_info[1], sz_info[2]);
         tdata.chord.resize(sz_info[1]);
         tdata.num_pts_tower = sz_info[3];
+        tdata.velocity_points_offset = sz_info[5];
     }
 
     tdata.vel_rel.assign(sz_info[1], vs::Vector::zero());

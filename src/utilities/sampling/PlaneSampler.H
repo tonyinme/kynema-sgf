@@ -63,6 +63,8 @@ public:
     void
     populate_netcdf_metadata(const ncutils::NCGroup& /*unused*/) const override;
 
+    void populate_info_file(std::ostream& fh) const override;
+
     //! Name of this sampling object
     [[nodiscard]] std::string label() const override { return m_label; }
     std::string& label() override { return m_label; }
@@ -83,7 +85,7 @@ public:
     //! Number of output probe locations (after data reduction etc.)
     [[nodiscard]] long num_output_points() const override { return m_npts; }
 
-private:
+protected:
     const CFDSim& m_sim;
 
     amrex::Vector<amrex::Real> m_axis1;
@@ -97,6 +99,7 @@ private:
 
     int m_id{-1};
     int m_npts{0};
+    bool m_snap_to_cell_center{false};
 };
 
 } // namespace kynema_sgf::sampling

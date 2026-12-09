@@ -1,4 +1,5 @@
 #include "src/utilities/sampling/ProbeSampler.H"
+#include "src/utilities/sampling/SamplingUtils.H"
 #include "src/CFDSim.H"
 #include "src/utilities/index_operations.H"
 #include "AMReX_ParmParse.H"
@@ -17,6 +18,7 @@ void ProbeSampler::initialize(const std::string& key)
     amrex::ParmParse pp(key);
     std::string pfile("probe_locations.txt");
     pp.query("probe_location_file", pfile);
+    pp.query("snap_to_cell_center", m_snap_to_cell_center);
 
     std::ifstream ifh(pfile, std::ios::in);
     if (!ifh.good()) {
@@ -92,26 +94,45 @@ void ProbeSampler::check_bounds()
 
 void ProbeSampler::sampling_locations(SampleLocType& sample_locs) const
 {
-    AMREX_ALWAYS_ASSERT(sample_locs.locations().empty());
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        sample_locs.locations().empty(),
+        "sample_locs.locations().size() = " +
+            std::to_string(sample_locs.locations().size()));
 
     const int lev = 0;
     const auto domain = m_sim.mesh().Geom(lev).Domain();
     sampling_locations(sample_locs, domain);
-    AMREX_ALWAYS_ASSERT(sample_locs.locations().size() == num_points());
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        sample_locs.locations().size() == num_points(),
+        "sample_locs.locations().size() = " +
+            std::to_string(sample_locs.locations().size()) +
+            ", num_points() = " + std::to_string(num_points()));
 }
 
 void ProbeSampler::sampling_locations(
     SampleLocType& sample_locs, const amrex::Box& box) const
 {
-    AMREX_ALWAYS_ASSERT(sample_locs.locations().empty());
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        sample_locs.locations().empty(),
+        "sample_locs.locations().size() = " +
+            std::to_string(sample_locs.locations().size()));
 
     const auto& probe_locs = m_probes.locations();
     const int lev = 0;
     const auto& dxinv = m_sim.mesh().Geom(lev).InvCellSizeArray();
     const auto& plo = m_sim.mesh().Geom(lev).ProbLoArray();
+    const auto& fine_geom = m_sim.mesh().Geom(m_sim.mesh().finestLevel());
     for (int i = 0; i < m_npts; ++i) {
-        const amrex::RealVect loc = {
+        amrex::RealVect loc = {
             AMREX_D_DECL(probe_locs[i][0], probe_locs[i][1], probe_locs[i][2])};
+
+        if (m_snap_to_cell_center) {
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                loc[d] = sampling_utils::snap_to_nearest_cell_center(
+                    fine_geom, d, loc[d]);
+            }
+        }
+
         if (utils::contains(box, loc, plo, dxinv)) {
             sample_locs.push_back(loc, i);
         }
@@ -130,5 +151,22 @@ void ProbeSampler::define_netcdf_metadata(
     const ncutils::NCGroup& /*unused*/) const
 {}
 #endif
+
+void ProbeSampler::populate_info_file(std::ostream& fh) const
+{
+    const auto write_real_list =
+        [&fh](const std::string& key, const amrex::Vector<amrex::Real>& v) {
+            fh << "   " << key << ": [";
+            for (amrex::Long i = 0; i < v.size(); ++i) {
+                if (i > 0) {
+                    fh << ", ";
+                }
+                fh << v[i];
+            }
+            fh << "]\n";
+        };
+    write_real_list("offset_vector", m_offset_vector);
+    write_real_list("offsets", m_poffsets);
+}
 
 } // namespace kynema_sgf::sampling

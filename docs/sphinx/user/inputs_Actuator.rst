@@ -26,8 +26,11 @@ turbines as actuator disks and actuator line models.
 
    This string identifies the type of actuator to use. The ones currently
    supported are: ``UniformCtDisk``, ``JoukowskyDisk``, ``TurbineFastLine``,
-   ``TurbineFastDisk``, ``TurbineKynemaLine``, and
-   ``FixedWingLine``.
+   ``TurbineFastDisk``, ``TurbineKynemaFMBLine``, ``TurbineKynemaFMBDisk``, ``FixedWingLine``,
+   ``ActuatorSector``, and ``Drone``.
+
+   The Kynema-FMB coupled actuator turbine types are documented in the
+   dedicated reference page :doc:`inputs_Actuator_KynemaFMB`.
 
 It is recommended to group common parameters across actuators using the ``Actuator.[type].[param]``. For example::
 
@@ -271,6 +274,739 @@ Example for ``FixedWingLine``::
    By default, the actuator force is computed and applied in every coordinate direction.
    This input allows actuator force coordinate directions to be deactivated by specifying a 0.0 in
    for the x, y, or z component of this vector.
+
+Prescribed actuator motion
+""""""""""""""""""""""""""
+
+``ActuatorSector`` and ``Drone`` support constant or time-dependent rigid-body
+motion. Timetable files are whitespace-delimited text files. The first line is
+a header and each subsequent line begins with time in seconds. Times must be
+strictly increasing. Values are linearly interpolated; velocity histories are
+integrated with the corresponding piecewise-linear, trapezoidal rule.
+
+Translation must be specified using no more than one of
+``translation_velocity``, ``velocity_timetable``, and ``position_timetable``.
+When a velocity source is used, ``center`` is the position at time zero.
+``center`` must not be combined with ``position_timetable`` because the
+position history supplies the complete position.
+
+Similarly, orientation must be specified using no more than one of a constant
+angular velocity, ``angular_velocity_timetable``, and
+``orientation_timetable``. Angular velocities are expressed in the global
+frame; this is currently the only supported angular-velocity frame.
+
+For example, a position history has three coordinates in meters::
+
+   Time X Y Z
+   0.0  0.0 0.0 1.0
+   1.0  0.0 0.0 2.0
+
+The recommended orientation format is roll, pitch, and yaw in degrees::
+
+   Time Roll Pitch Yaw
+   0.0  0.0 0.0  0.0
+   1.0  0.0 5.0 10.0
+
+These angles define the body-to-global rotation
+``Rz(yaw) Ry(pitch) Rx(roll)``. A quaternion history is also supported using
+scalar-first ``W X Y Z`` unit quaternions. Input quaternions are normalized
+before they are interpolated. Both orientation formats are interpolated with
+quaternion spherical linear interpolation.
+
+.. input_param:: Actuator.ActuatorSector.position_timetable
+
+   **type:** String, optional
+
+   File containing ``Time X Y Z``, where position is in meters in the global
+   frame.
+
+.. input_param:: Actuator.ActuatorSector.velocity_timetable
+
+   **type:** String, optional
+
+   File containing ``Time U V W``, where translational velocity is in m/s in
+   the global frame. ``center`` is required and supplies the initial position.
+
+.. input_param:: Actuator.ActuatorSector.orientation_timetable
+
+   **type:** String, optional
+
+   File containing either ``Time Roll Pitch Yaw`` in degrees or
+   ``Time W X Y Z``, as selected by ``orientation_format``.
+
+.. input_param:: Actuator.ActuatorSector.orientation_format
+
+   **type:** String, optional, default = ``roll_pitch_yaw``
+
+   Format of ``orientation_timetable``. Valid values are
+   ``roll_pitch_yaw`` and ``quaternion``.
+
+.. input_param:: Actuator.ActuatorSector.angular_velocity_timetable
+
+   **type:** String, optional
+
+   File containing ``Time OmegaX OmegaY OmegaZ``, where angular velocity is in
+   rad/s in the global frame.
+
+.. input_param:: Actuator.ActuatorSector.angular_velocity_frame
+
+   **type:** String, optional, default = ``global``
+
+   Coordinate frame for constant and tabulated body angular velocity. Only
+   ``global`` is currently supported.
+
+.. input_param:: Actuator.ActuatorSector.rotor_speed_timetable
+
+   **type:** String, optional
+
+   Rotor-speed history in rad/s. For ``ActuatorSector`` the file contains
+   ``Time Omega`` and replaces ``omega``. For ``Drone`` it contains one
+   angular-speed column per rotor and replaces ``rotor_omegas``. Rotor azimuth
+   is obtained by integrating this history.
+
+.. input_param:: Actuator.ActuatorSector.initial_azimuth_degrees
+
+   **type:** Real number, optional, default = 0.0
+
+   Initial blade azimuth in degrees. A Drone accepts either one value shared by
+   every rotor or ``num_rotors`` values.
+
+.. input_param:: Actuator.ActuatorSector.timetable_extrapolation
+
+   **type:** String, optional, default = ``hold``
+
+   Behavior outside a timetable's time range. ``hold`` holds the nearest
+   endpoint value and prints a warning the first time each bound is crossed.
+   ``error`` terminates the simulation instead.
+
+
+ActuatorSector
+""""""""""""""
+
+The ``ActuatorSector`` model represents rotating blades by computing blade
+loads at the midpoint blade locations and sweeping those loads through the time
+step during Gaussian projection. If the time step is small enough, the adaptive
+swept quadrature uses one point per radial station and the model naturally
+reduces to an actuator-line-like projection.
+
+Example for ``ActuatorSector``::
+
+   incflo.physics = FreeStream Actuator
+   ICNS.source_terms = ActuatorForcing
+   Actuator.labels = R1
+   Actuator.type = ActuatorSector
+   Actuator.ActuatorSector.rotor_diameter = 0.10
+   Actuator.ActuatorSector.root_radius_fraction = 0.18
+   Actuator.ActuatorSector.num_blades = 2
+   Actuator.ActuatorSector.omega = 2500.0
+   Actuator.ActuatorSector.center = 0.0 0.0 0.0
+   Actuator.ActuatorSector.translation_velocity = 0.0 0.0 0.0
+   Actuator.ActuatorSector.rotor_normal = 1.0 0.0 0.0
+   Actuator.ActuatorSector.rotor_rotation_degrees_per_revolution = 0.0 2.0 0.0
+   Actuator.ActuatorSector.epsilon_chord = 0.5
+   Actuator.ActuatorSector.epsilon_dr = 1.5
+   Actuator.ActuatorSector.epsilon_dl = 1.5
+   Actuator.ActuatorSector.min_chord_dr = 2.0
+   Actuator.ActuatorSector.span_locs = 0.0 1.0
+   Actuator.ActuatorSector.chord = 0.01 0.006
+   Actuator.ActuatorSector.twist = 12.0 4.0
+   Actuator.ActuatorSector.airfoil_table = airfoil.txt
+   Actuator.ActuatorSector.airfoil_type = openfast
+   Actuator.ActuatorSector.gaussian_type = table
+   Actuator.ActuatorSector.gaussian_table_error = 1.0e-4
+   Actuator.ActuatorSector.output_frequency = 1
+
+.. input_param:: Actuator.ActuatorSector.rotor_diameter
+
+   **type:** Real number, mandatory
+
+   Rotor diameter in meters.
+
+.. input_param:: Actuator.ActuatorSector.root_radius_fraction
+
+   **type:** Real number, optional, default = 0.18
+
+   Inboard cutoff radius divided by rotor radius. The generated radial grid
+   covers ``root_radius_fraction * rotor_radius <= r <= rotor_radius``.
+
+.. input_param:: Actuator.ActuatorSector.num_blades
+
+   **type:** int, optional, default = 2
+
+   Number of rotor blades.
+
+.. input_param:: Actuator.ActuatorSector.omega
+
+   **type:** Real number, mandatory
+
+   Rotor angular speed in rad/s. Positive values follow the clockwise-positive
+   blade convention used by the actuator-sector theory.
+
+.. input_param:: Actuator.ActuatorSector.center
+
+   **type:** List of 3 real numbers, optional, default = 0.0 0.0 0.0
+
+   Initial rotor hub center in meters in the global frame.
+
+.. input_param:: Actuator.ActuatorSector.translation_velocity
+
+   **type:** List of 3 real numbers, optional, default = 0.0 0.0 0.0
+
+   Prescribed drone/body translational velocity in m/s in the global frame.
+
+.. input_param:: Actuator.ActuatorSector.rotor_normal
+
+   **type:** List of 3 real numbers, optional, default = 1.0 0.0 0.0
+
+   Initial rotor-axis normal direction in the fixed frame. The vector is
+   normalized internally and must be nonzero. The default places the rotor disk
+   in the fixed-frame y-z plane, with the rotor normal pointing along +x.
+
+.. input_param:: Actuator.ActuatorSector.rotor_rotation_degrees_per_revolution
+
+   **type:** List of 3 real numbers, optional, default = 0.0 0.0 0.0
+
+   Prescribed rotor-frame/body rotation rate in fixed-frame XYZ degrees per
+   blade revolution. This is converted to ``rotor_angular_velocity``
+   internally using ``omega``. For example, the vector ``0.0 2.0 0.0``
+   rotates the rotor normal about fixed-frame y by two degrees per blade
+   revolution.
+
+.. input_param:: Actuator.ActuatorSector.rotor_angular_velocity
+
+   **type:** List of 3 real numbers, optional
+
+   Rotor-frame/body angular velocity in rad/s in the global frame. If specified,
+   this overrides ``rotor_rotation_degrees_per_revolution``.
+
+.. input_param:: Actuator.ActuatorSector.epsilon
+
+   **type:** Real number or three Real numbers, optional
+
+   Gaussian widths in meters, ordered **chord, thickness, radial** in the
+   local blade frame, including twist, azimuth and body orientation.
+   A scalar applies to all three directions.
+   As for wings, the local width in each direction is
+   ``max(epsilon, epsilon_min, epsilon_chord * chord)``.
+   At least one of ``epsilon`` or ``epsilon_chord`` must be specified.
+
+.. input_param:: Actuator.ActuatorSector.epsilon_chord
+
+   **type:** Real number or three Real numbers, optional
+
+   Width divided by local chord, in the same chord, thickness, radial order.
+   A scalar applies to all three directions.
+   When both inputs are supplied, their componentwise maximum is used;
+   ``epsilon`` no longer overrides ``epsilon_chord``.
+
+.. input_param:: Actuator.ActuatorSector.epsilon_min
+
+   **type:** Real number, optional, default = 0.0
+
+   Minimum width in meters, applied to all three directions.
+
+.. input_param:: Actuator.ActuatorSector.epsilon_dr
+
+   **type:** Real number, optional, default = 1.5
+
+   Radial grid requirement. The radial grid is built automatically so that
+   ``epsilon_radial / dr >= epsilon_dr``. Users do not specify the number of radial
+   stations directly; it is derived from the local smoothing width, chord, and
+   rotor radius.
+
+.. input_param:: Actuator.ActuatorSector.epsilon_dl
+
+   **type:** Real number, optional, default = 1.5
+
+   Swept arc length requirement. Swept quadrature is selected automatically so
+   that ``min(epsilon_chordwise, epsilon_thickness) / dl >= epsilon_dl`` over the rotor sweep in the current
+   timestep. When the timestep is sufficiently small, each radial station uses
+   one swept point and the projection reduces to an actuator-line-like limit.
+   NetCDF ``epsilon`` stores all three components at each radial station,
+   in chord, thickness, radial order.
+
+   .. note::
+
+      The actuator-sector model is intended to permit larger timesteps than a
+      conventional actuator-line representation of a rotating blade. The swept
+      forcing sector is set by the CFD timestep, ``delta_theta = omega * dt``,
+      so increasing ``dt`` increases the azimuthal sector covered during each
+      force update.
+
+      In practice, the timestep is still limited by the CFD stability
+      constraint. Users may often run sector-model cases with a larger CFL
+      number than an actuator-line case, but the final timestep will depend on
+      the mesh spacing, resolved and induced velocities, solver settings, and
+      boundary conditions. If the CFD timestep becomes small, for example after
+      grid refinement, the swept sector narrows and the model naturally
+      approaches the actuator-line limit.
+
+.. input_param:: Actuator.ActuatorSector.min_chord_dr
+
+   **type:** Real number, optional, default = 2.0
+
+   Additional radial grid requirement. The radial grid also satisfies
+   ``chord / dr >= min_chord_dr``.
+
+.. input_param:: Actuator.ActuatorSector.span_locs
+
+   **type:** List of real numbers, optional, default = 0.0 1.0
+
+   Non-dimensional radial locations for chord and twist interpolation.
+
+.. input_param:: Actuator.ActuatorSector.chord
+
+   **type:** List of real numbers, optional, default = 1.0 1.0
+
+   Chord distribution in meters at ``span_locs``.
+
+.. input_param:: Actuator.ActuatorSector.twist
+
+   **type:** List of real numbers, optional, default = 0.0 0.0
+
+   Twist distribution in degrees at ``span_locs``. Positive effective pitch
+   produces vehicle lift along the rotor normal and fluid forcing opposite
+   that normal. For an upright drone, body +z is up and downwash is toward -z.
+   In the local convention, ``alpha = spin_sign*twist + atan2(vnormal,
+   -spin_sign*vtheta)``; downward inflow reduces incidence.
+
+.. input_param:: Actuator.ActuatorSector.airfoil_table
+
+   **type:** String, mandatory
+
+   Airfoil lookup table. The same loader as ``FixedWingLine`` is used.
+
+.. input_param:: Actuator.ActuatorSector.airfoil_type
+
+   **type:** String, optional, default = ``openfast``
+
+   Airfoil lookup table format. The currently supported options are the same as
+   for ``FixedWingLine``.
+
+.. input_param:: Actuator.ActuatorSector.support_radius_over_epsilon
+
+   **type:** Real number, optional, default = 3.0
+
+   Compact Gaussian support radius divided by the local Gaussian width. Force
+   contributions are ignored outside this radius.
+
+.. input_param:: Actuator.ActuatorSector.radial_quadrature
+
+   **type:** String, optional, default = ``midpoint``
+
+   Radial quadrature rule used to place blade-section force points. The current
+   implementation supports ``midpoint``.
+
+.. input_param:: Actuator.ActuatorSector.swept_quadrature
+
+   **type:** String, optional, default = ``midpoint``
+
+   Swept-sector quadrature rule used to distribute the blade-section force
+   through the timestep. The current implementation supports ``midpoint``.
+
+.. input_param:: Actuator.ActuatorSector.gaussian_type
+
+   **type:** String, optional, default = ``direct``
+
+   Gaussian evaluation mode. Valid options are ``direct`` and ``table``. The
+   table mode interpolates the normalized ``exp(-r^2)`` kernel.
+
+.. input_param:: Actuator.ActuatorSector.gaussian_table_error
+
+   **type:** Real number, optional, default = ``1.0e-4``
+
+   Maximum absolute interpolation error for the tabulated ``exp(-x)`` Gaussian
+   kernel, where ``x = (d_c/epsilon_c)^2 + (d_t/epsilon_t)^2 + (d_r/epsilon_r)^2``
+   uses local chord, thickness and radial distances. The code derives the number of table
+   intervals from the linear interpolation error bound over
+   ``0 <= x <= support_radius_over_epsilon^2``.
+
+.. input_param:: Actuator.ActuatorSector.output_frequency
+
+   **type:** int, optional, default = 1
+
+   Blade-load NetCDF output interval in timesteps. The output is written under
+   ``post_processing/actuatorXXXXX/<label>.nc`` and includes the blade radial
+   grid, section loads, integrated thrust and torque, local relative velocity
+   components ``vel_rel_theta`` and ``vel_rel_normal``, angle of attack, and
+   airfoil coefficients.
+
+   Rotor ``thrust`` and sectional forces act on the fluid; vehicle reaction
+   has the opposite sign. For an upright rotor with normal along global +z,
+   vehicle thrust is ``-density * thrust``. Resisting shaft torque is
+   ``density * sign(omega) * torque``. The NetCDF rotor group identifies this
+   convention with ``aerodynamic_convention = upright_v1``. Existing inputs
+   using the old 180-degree body-roll convention must be remapped together
+   with rotor speeds, mirror flags, initial azimuths and structural offsets.
+
+.. input_param:: Actuator.ActuatorSector.force_perturbation_amplitude
+
+   **type:** Real number, optional, default = 0.0 (disabled)
+
+   Experimental projected-force multiplier amplitude in [0,1]. Each swept
+   quadrature force is multiplied by ``1 + amplitude * xi``, where ``xi`` is
+   uniform in [-1,1). Setting 0.01 gives a bounded +/-1% perturbation, not a
+   1% RMS perturbation. It changes force amplitude, not Gaussian width or
+   force-point locations. Multipliers change each step and are reproducible
+   across MPI ranks, keyed by label, seed, rotor, blade, radial station,
+   swept point and step. Finite-sample net force is not renormalized.
+
+   Blade/section forces and ``thrust``/``torque`` retain the aerodynamic loads
+   before multiplication; enabled output additionally records ``applied_force``
+   and ``applied_moment`` on the fluid. The Drone vehicle force includes the
+   reaction to the applied force. Flow feedback can change later aerodynamic
+   loads and FLLC corrections. Under ``Actuator.Drone``, this option applies
+   to rotors only; structural body/arm drag is unchanged.
+
+.. input_param:: Actuator.ActuatorSector.force_perturbation_seed
+
+   **type:** Nonnegative integer, optional, default = 0
+
+   Reproducible hash seed for projected-force perturbations. No persistent
+   random-number state or additional random-number checkpoint is needed.
+   The existing FLLC-history restart restriction still applies.
+
+.. input_param:: Actuator.ActuatorSector.fllc
+
+   **type:** Boolean, optional, default = ``false``
+
+   Experimental blade-local adapter to the existing wing filtered lifting-line
+   correction. Each physical blade retains an independent history in its
+   co-rotating section frame. Radial quadrature uses actual midpoint-cell
+   widths, including both endpoints. Swept projection points are not used in
+   the correction integral. Disabled cases retain the uncorrected force path.
+
+   Only ``fllc_type = variable_chord`` and ``fllc_nonuniform = false`` are
+   supported. The effective physical Gaussian may vary along the blade but
+   must be isotropic at each station. The generalized variable-chord integral
+   uses the actual applied width at each source station, including any
+   ``epsilon_min`` floor, and compares it with the local target
+   ``fllc_epsilon_chord * chord``. It never substitutes a single width for a
+   varying profile. Anisotropic widths are rejected. Existing wing calls
+   retain their scalar applied-width path. The relaxed correction
+   history is not checkpointed: FLLC-enabled restarts are rejected. Ordinary
+   FLLC-disabled restarts remain supported.
+
+.. input_param:: Actuator.ActuatorSector.fllc_epsilon_chord
+
+   **type:** Real, optional, default = chordwise ``epsilon_chord``
+
+   Positive target correction width divided by local chord. This is distinct
+   from the physical force-projection width and its ``epsilon_min`` floor.
+
+.. input_param:: Actuator.ActuatorSector.fllc_relaxation_factor
+
+   **type:** Real, optional, default = 0.1
+
+   Correction relaxation factor in the interval (0, 1].
+
+.. input_param:: Actuator.ActuatorSector.fllc_start_time
+
+   **type:** Real, optional, default = 0.0
+
+   Physical activation time in seconds, evaluated at the force-update midpoint.
+   The first active update gathers loads; subsequent updates apply the relaxed
+   correction. It is saved as ``fllc_velocity_correction`` in the local
+   (theta, normal, radial) frame when FLLC is enabled.
+
+
+Drone
+"""""
+
+The ``Drone`` actuator is a rigid-body composite of ``ActuatorSector`` rotors.
+All rotors share the drone position and orientation, while each rotor retains
+its own signed speed, azimuth, hub location, and blade-mirroring choice. Rotor
+aerodynamic and force-projection inputs use the ``Actuator.Drone`` namespace
+and are passed directly to every child sector.
+
+Optional box and arm forces
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The drone may also contain a rectangular drag body and wing-style arms.
+Omit ``body_dimensions`` to retain the rotor-only behavior.
+Locations are in the drone frame; existing drone motion and rotor layout
+apply to the structure. Forces and moments in the drone output include the
+structure and remain density-normalized, as for the rotors.
+
+Structural projection skips cells outside conservative bounds of the existing
+Gaussian support (:math:`4\epsilon` along each local kernel axis). The bounds
+use the largest applied width and update with drone motion.
+This changes only the amount of projection work, not the applied forces or
+input settings. Unbounded 2D arm kernels retain full-domain evaluation.
+
+Drone velocity/density sampling uses one owner rank, normally the drone's
+root rank. If that rank has no mesh cells, a mesh-owning rank is selected.
+Particles are distributed to the cells containing the sample locations by
+the existing sampling container. Samples are delivered to the fixed root,
+which alone advances aerodynamics and FLLC histories. Current projection data
+are sent only to mesh ranks intersecting its conservative bounding region,
+plus the root and sampling owner. A small participation header is shared with
+all ranks so a moving drone can enter previously inactive ranks without
+migrating FLLC state.
+Physical sampling-point counts do not grow with MPI rank count. This applies
+automatically to rotor-only and structure-enabled drones, including regridding.
+
+Required body inputs (under ``Actuator.Drone`` or ``Actuator.<name>``):
+
+* ``body_dimensions``: length and width [m].
+* ``body_num_points``: positive integer counts M and N; one point per patch.
+* ``body_cd``: nonnegative drag coefficient based on total planform area.
+* ``body_epsilon``: a scalar requested width [m], or ``momentum_thickness``.
+
+Optional body inputs:
+
+* ``body_offset``: center relative to the drone reference point [m], default zero.
+* ``body_orientation``: intrinsic roll, pitch, yaw [degrees], default zero.
+* ``body_epsilon_min``: absolute minimum width [m], default zero.
+* ``body_nonlinear_limit``: positive dimensionless limit, default 0.38.
+
+Each point represents area ``A = length*width/(M*N)``.
+The density-normalized force on the fluid is ``-0.5*Cd*A*|u_rel|*u_rel``.
+In ``momentum_thickness`` mode, the requested width is ``sqrt(2*Cd*A/pi)``.
+The nonlinear-limit parameter bounds the dimensionless drag loading at each
+body point. With :math:`\lambda` denoting ``body_nonlinear_limit`` (default 0.38),
+
+.. math::
+
+   \frac{C_d A}{2\epsilon^2} \leq \lambda,
+   \qquad
+   \epsilon \geq \sqrt{\frac{C_d A}{2\lambda}}.
+
+Both smoothing modes therefore use
+
+.. math::
+
+   \epsilon = \max\!\left(
+       \epsilon_{\mathrm{requested}},\;
+       \epsilon_{\min},\;
+       \sqrt{\frac{C_d A}{2\lambda}}
+   \right).
+
+Here :math:`A=LW/(MN)` is the area of one body patch and
+:math:`\epsilon_{\min}` is ``body_epsilon_min``.
+The exact lower bound is allowed; no extra multiplicative margin is applied.
+The final width must be finite and positive, including for a zero-drag body.
+The rectangle's thickness and side faces are not represented.
+
+Set ``airfoil_table`` under ``Actuator.Drone.arm`` or ``Actuator.<name>.arm``
+to enable arms; instance inputs override defaults.
+Arms use the standard fixed-wing ALM inputs and aerodynamics, including FLLC,
+pitch tables and 2D projection. Specify the physical ``chord`` and at least
+two ``num_points``. Arm motion follows the drone (``motion_type = none``).
+
+One arm is generated for each existing rotor hub, including unequal arm
+lengths or explicit ``arm_angles_degrees``. Its default start is the exit
+from the box along the ray from the drone reference point to the hub.
+For this automatic construction, the box must contain the reference point,
+the hub ray must lie in the box plane, and the hub must lie outside the box.
+Optional ``arm.start`` and ``arm.end`` override reference endpoints [m];
+they rotate by each rotor's body-frame layout angle, not its blade azimuth.
+The zero-pitch chord is perpendicular to the arm span in the drone x-y plane;
+vertical reference arms are unsupported. Motor housings are not generated.
+
+The drone supplies relative velocities including translation and rotation;
+the wing calculation is performed in a stationary local section frame.
+Structural forces use the same Gaussian function as the actuator-line model.
+Resolve the specified widths on the CFD grid and keep kernel support within
+the domain when checking integrated loads. Structural sampling and deposition
+use the drone timestep midpoint. Process selection is updated from current
+structural points and all swept rotor force points each force update.
+
+For example, add the following to an existing drone input::
+
+   Actuator.Drone.body_dimensions = 0.025 0.025
+   Actuator.Drone.body_num_points = 3 3
+   Actuator.Drone.body_cd = 1.2
+   Actuator.Drone.body_epsilon = momentum_thickness
+   Actuator.Drone.body_epsilon_min = 0.003
+   Actuator.Drone.body_nonlinear_limit = 0.38
+   Actuator.Drone.arm.num_points = 16
+   Actuator.Drone.arm.span_locs = 0 1
+   Actuator.Drone.arm.chord = 0.003 0.003
+   Actuator.Drone.arm.pitch = 0
+   Actuator.Drone.arm.airfoil_table = flat_plate.dat
+   Actuator.Drone.arm.airfoil_type = openfast
+   Actuator.Drone.arm.epsilon = 0.003
+
+The table file must cover the angles of attack encountered by the arms.
+The dimensions and coefficient above are illustrative, not calibrated.
+
+
+The drone center is the origin of its body frame. Arms lie in the body x-y
+plane, and each rotor axis initially points along body +z. Viewed from body +z,
+positive arm angles proceed from body +x toward body +y::
+
+                         body +y
+                            ^
+                            |
+                       R2   |   R1
+                          \ | /
+             body -x <-----+-----> body +x
+                          / | \
+                       R3   |   R4
+                            |
+
+                         body +z: out of page
+
+The sketch shows a four-rotor X layout with ``arm_phase_degrees = 45``.
+``R1`` is placed at the phase angle and subsequent rotors are placed at
+increasing, uniformly spaced angles. A positive arm angle therefore denotes a
+counterclockwise geometric placement in this view; it does not specify rotor
+spin direction.
+
+Example for a stationary X-layout quadcopter::
+
+   incflo.physics = FreeStream Actuator
+   ICNS.source_terms = ActuatorForcing
+   Actuator.labels = Q1
+   Actuator.Q1.type = Drone
+
+   Actuator.Drone.num_rotors = 4
+   Actuator.Drone.arm_length = 0.075
+   Actuator.Drone.arm_phase_degrees = 45.0
+   Actuator.Drone.rotor_omegas = 2500.0 -2500.0 2500.0 -2500.0
+   Actuator.Drone.initial_azimuth_degrees = 0.0 90.0 180.0 270.0
+   Actuator.Drone.mirror_blades = false true false true
+
+   Actuator.Q1.center = 0.0 0.0 1.0
+   Actuator.Q1.body_orientation_degrees = 0.0 0.0 0.0
+
+   Actuator.Drone.rotor_diameter = 0.10
+   Actuator.Drone.root_radius_fraction = 0.18
+   Actuator.Drone.num_blades = 2
+   Actuator.Drone.epsilon_chord = 0.5
+   Actuator.Drone.epsilon_dr = 1.5
+   Actuator.Drone.epsilon_dl = 1.5
+   Actuator.Drone.min_chord_dr = 2.0
+   Actuator.Drone.span_locs = 0.0 1.0
+   Actuator.Drone.chord = 0.01 0.006
+   Actuator.Drone.twist = 12.0 4.0
+   Actuator.Drone.airfoil_table = airfoil.txt
+   Actuator.Drone.airfoil_type = openfast
+
+For unequal arm lengths, replace the scalar with one value per rotor::
+
+   Actuator.Drone.arm_length = 0.075 0.080 0.075 0.080
+
+For an irregular layout, provide one base angle per rotor. The phase can then
+rotate the complete pattern without changing its relative geometry::
+
+   Actuator.Drone.arm_angles_degrees = 0.0 90.0 190.0 295.0
+   Actuator.Drone.arm_phase_degrees = 20.0
+
+.. input_param:: Actuator.Drone.num_rotors
+
+   **type:** int, mandatory
+
+   Number of rotors. The value must be positive.
+
+.. input_param:: Actuator.Drone.arm_length
+
+   **type:** Real number or list of real numbers, mandatory
+
+   Body-center to rotor-hub distance in meters. One value is applied to every
+   rotor. Alternatively, provide exactly ``num_rotors`` positive values in
+   rotor order.
+
+.. input_param:: Actuator.Drone.arm_phase_degrees
+
+   **type:** Real number, optional, default = 0.0
+
+   Body-frame angle of the first rotor, measured in degrees from body +x toward
+   body +y when the default uniform pattern is used. More generally, this
+   value is added to every base angle in ``arm_angles_degrees``, rotating the
+   complete arm pattern without changing the relative angles.
+
+.. input_param:: Actuator.Drone.arm_angles_degrees
+
+   **type:** List of real numbers, optional
+
+   Base body-frame arm angles in degrees. The list must contain ``num_rotors``
+   distinct angles. If omitted, the base pattern is uniformly spaced at
+   ``0, 360 / num_rotors, ...``. ``arm_phase_degrees`` is added to every base
+   angle.
+
+.. input_param:: Actuator.Drone.center
+
+   **type:** List of 3 real numbers, conditionally mandatory
+
+   Initial body-center position in meters in the global frame. It is required
+   unless ``position_timetable`` supplies the complete position history, and
+   cannot be combined with that history.
+
+.. input_param:: Actuator.Drone.body_orientation_degrees
+
+   **type:** List of 3 real numbers, optional, default = 0.0 0.0 0.0
+
+   Initial body-to-global roll, pitch, and yaw angles in degrees. The rotations
+   are composed as ``Rz(yaw) Ry(pitch) Rx(roll)``. This input cannot be combined
+   with ``orientation_timetable``.
+
+.. input_param:: Actuator.Drone.translation_velocity
+
+   **type:** List of 3 real numbers, optional, default = 0.0 0.0 0.0
+
+   Constant body translational velocity in m/s in the global frame. This input
+   is mutually exclusive with ``position_timetable`` and
+   ``velocity_timetable``.
+
+.. input_param:: Actuator.Drone.angular_velocity
+
+   **type:** List of 3 real numbers, optional, default = 0.0 0.0 0.0
+
+   Constant body angular velocity in rad/s in the global frame. This input
+   is mutually exclusive with ``orientation_timetable`` and
+   ``angular_velocity_timetable``.
+
+.. input_param:: Actuator.Drone.rotor_omegas
+
+   **type:** List of real numbers, conditionally mandatory
+
+   Signed rotor angular speeds in rad/s, with exactly one value per rotor.
+   Specify exactly one of ``rotor_omegas`` and ``rotor_speed_timetable``.
+   Positive values follow the clockwise-positive blade convention used by
+   ``ActuatorSector``.
+
+.. input_param:: Actuator.Drone.initial_azimuth_degrees
+
+   **type:** Real number or list of real numbers, optional, default = 0.0
+
+   Initial blade azimuth in degrees. One value is applied to every rotor, or
+   exactly ``num_rotors`` values may be supplied.
+
+.. input_param:: Actuator.Drone.mirror_blades
+
+   **type:** List of Boolean values, optional, default = ``false`` for every
+   rotor
+
+   One value per rotor. A mirrored rotor reverses the sign of its blade twist.
+   This permits geometrically paired counter-rotating propellers without a
+   separate rotation-direction input.
+
+The Drone accepts the prescribed-motion parameters described above using
+either the ``Actuator.Drone`` defaults or the individual
+``Actuator.<label>`` namespace. In addition, the following
+``ActuatorSector`` inputs are shared by all rotors:
+``rotor_diameter``, ``root_radius_fraction``, ``num_blades``, ``epsilon``,
+``epsilon_chord``, ``epsilon_min``, ``epsilon_dr``, ``epsilon_dl``,
+``min_chord_dr``, ``span_locs``, ``chord``, ``twist``, ``airfoil_table``,
+``airfoil_type``, quadrature options, Gaussian options, and
+``output_frequency``. See the ``ActuatorSector`` parameter descriptions for
+their units and defaults.
+
+The experimental rotor FLLC options are also accepted under ``Actuator.Drone``
+or ``Actuator.<label>``. They apply to rotors only. Arm FLLC is controlled
+separately by ``Actuator.Drone.arm.fllc`` and defaults to false; the body drag
+model does not use FLLC.
+
+At ``output_frequency``, the Drone writes the standard actuator NetCDF file
+``<label>.nc``. The ``force`` and ``moment`` variables contain the total
+aerodynamic load acting on the vehicle in global-frame coordinates. These loads
+are equal and opposite to the force applied to the fluid, and the moment is
+taken about the instantaneous drone center. Within the Drone group, the
+``R1``, ``R2``, and subsequent rotor subgroups contain the same blade-load
+variables as a standalone ``ActuatorSector`` output. All Drone and rotor data
+are therefore contained in the single ``<label>.nc`` file.
 
 
 TurbineFastLine

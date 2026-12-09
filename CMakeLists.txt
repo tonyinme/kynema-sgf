@@ -1,6 +1,6 @@
 ############################ BASE ######################################
 
-cmake_minimum_required (VERSION 3.20 FATAL_ERROR)
+cmake_minimum_required (VERSION 3.25 FATAL_ERROR)
 project(Kynema-SGF CXX C)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE INTERNAL "")
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
@@ -184,11 +184,8 @@ if(KYNEMA_SGF_ENABLE_OPENFAST)
   if((KYNEMA_SGF_OPENFAST_VERSION STREQUAL "master") OR (KYNEMA_SGF_OPENFAST_VERSION STREQUAL "main") OR (KYNEMA_SGF_OPENFAST_VERSION STREQUAL "develop"))
     set(KYNEMA_SGF_OPENFAST_VERSION "4.1")
   endif()
-  if(NOT KYNEMA_SGF_OPENFAST_VERSION VERSION_LESS "5")
-    message(FATAL_ERROR "KYNEMA_SGF_OPENFAST_VERSION must be less than 5.")
-  endif()
   if(KYNEMA_SGF_OPENFAST_VERSION VERSION_GREATER_EQUAL "4" AND KYNEMA_SGF_OPENFAST_VERSION VERSION_LESS "4.1")
-    message(FATAL_ERROR "Kynema-SGF does not support OpenFAST version 4.0. Either update to 4.1 or revert to 3.")
+    message(FATAL_ERROR "Kynema-SGF does not support OpenFAST version 4.0. Either update to 4.1 (or newer) or revert to 3.")
   endif()
   message(STATUS "KYNEMA_SGF_OPENFAST_VERSION = ${KYNEMA_SGF_OPENFAST_VERSION}")
   string(REPLACE "." ";" OPENFAST_VERSION_LIST ${KYNEMA_SGF_OPENFAST_VERSION})
@@ -253,6 +250,14 @@ if(KYNEMA_SGF_ENABLE_CUDA)
   foreach(tgt IN LISTS kstargets)
     set_cuda_build_properties(${tgt})
   endforeach()
+  if(KYNEMA_SGF_ENABLE_KYNEMA_FMB AND NOT Kokkos_ENABLE_CUDA)
+    # KynemaFMBHost.cpp is the only source that uses Kynema-FMB/Kokkos types and
+    # must be compiled by the same compiler as Kokkos, since nvcc and the host
+    # compiler lay out Kokkos::View differently
+    set_source_files_properties(
+      ${CMAKE_SOURCE_DIR}/src/wind_energy/actuator/turbine/kynema_fmb/KynemaFMBHost.cpp
+      PROPERTIES LANGUAGE CXX)
+  endif()
 endif()
 
 if(KYNEMA_SGF_ENABLE_UNIT_TESTS OR KYNEMA_SGF_ENABLE_TESTS)

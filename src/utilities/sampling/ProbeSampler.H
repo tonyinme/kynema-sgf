@@ -51,6 +51,8 @@ public:
     void
     define_netcdf_metadata(const ncutils::NCGroup& /*unused*/) const override;
 
+    void populate_info_file(std::ostream& fh) const override;
+
     [[nodiscard]] std::string label() const override { return m_label; }
     std::string& label() override { return m_label; }
     [[nodiscard]] int id() const override { return m_id; }
@@ -71,6 +73,7 @@ private:
     std::string m_label;
     int m_id{-1};
     int m_npts{0};
+    bool m_snap_to_cell_center{false};
 };
 
 } // namespace kynema_sgf::sampling

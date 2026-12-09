@@ -1,6 +1,8 @@
 #ifndef TURBINE_KYNEMA_FMB_OPS_H
 #define TURBINE_KYNEMA_FMB_OPS_H
 
+#include <numbers>
+#include <yaml-cpp/yaml.h>
 #include "src/wind_energy/actuator/turbine/kynema_fmb/TurbineKynemaFMB.H"
 #include "src/wind_energy/actuator/turbine/external/turbine_external_ops.H"
 #include "AMReX_REAL.H"
@@ -16,38 +18,8 @@ struct ReadInputsOp<TurbineKynemaFMB, SrcTrait>
     operator()(TurbineKynemaFMB::DataType& data, const utils::ActParser& pp)
     {
         auto& tf = data.meta().ext_data;
-        // Only one mode available for now
-        const std::string sim_mode{"init"};
-
-        if (sim_mode == "init") {
-            tf.sim_mode = ::ext_turb::SimMode::init;
-            amrex::Print() << "Initializing turbine:" << tf.tlabel << std::endl;
-        } else if (sim_mode == "replay") {
-            tf.sim_mode = ::ext_turb::SimMode::replay;
-            amrex::Print() << "Replaying turbine:" << tf.tlabel << std::endl;
-        } else if (sim_mode == "restart") {
-            tf.sim_mode = ::ext_turb::SimMode::restart;
-            amrex::Print() << "Restarting turbine:" << tf.tlabel << std::endl;
-        } else {
-            amrex::Abort(
-                "Actuator: Invalid Kynema simulation mode: " + sim_mode);
-        }
-
-        if (tf.sim_mode == ::ext_turb::SimMode::restart) {
-            pp.get("kynema_fmb_restart_file", tf.checkpoint_file);
-        } else {
-            pp.get("kynema_fmb_input_file", tf.input_file);
-        }
-
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-            amrex::FileSystem::Exists(tf.input_file),
-            "turbine_kynema_fmb_ops: Cannot find Kynema-FMB input file: " +
-                tf.input_file);
-
-        pp.query(
-            "controller_shared_library_path", tf.controller_shared_lib_path);
-        pp.query("controller_input_file", tf.controller_input_file);
-
+        // Always need an input file
+        pp.get("kynema_fmb_input_file", tf.input_file);
         // Get hub height and turbine diameter from turbine input,
         // not Kynema-SGF input file
         const YAML::Node wio = YAML::LoadFile(tf.input_file);
@@ -68,6 +40,45 @@ struct ReadInputsOp<TurbineKynemaFMB, SrcTrait>
 
         read_ops<TurbineKynemaFMB::DataType>(data, pp);
 
+        // Avoid using directly specified "modes"
+        // Use a restart file if included
+
+        pp.query("kynema_fmb_restart_step", tf.checkpoint_file);
+
+        std::string sim_mode = "init";
+        if (!tf.checkpoint_file.empty()) {
+            std::string checkpoint_dir = ".";
+            pp.query("kynema_fmb_restart_directory", checkpoint_dir);
+            int checkpoint_step = std::stoi(tf.checkpoint_file);
+            tf.time_index = checkpoint_step;
+            tf.checkpoint_file =
+                checkpoint_dir + "/" +
+                sgf_fmb::checkpoint_filename(checkpoint_step, tf.tlabel);
+            sim_mode = "restart";
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                amrex::FileSystem::Exists(tf.checkpoint_file),
+                "turbine_kynema_fmb_ops: Cannot find Kynema-FMB checkpoint "
+                "file: " +
+                    tf.checkpoint_file);
+        }
+        if (sim_mode == "init") {
+            tf.sim_mode = ::ext_turb::SimMode::init;
+            amrex::Print() << "Initializing turbine: " << tf.tlabel
+                           << std::endl;
+        } else {
+            tf.sim_mode = ::ext_turb::SimMode::restart;
+            amrex::Print() << "Restarting turbine: " << tf.tlabel << std::endl;
+        }
+
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            amrex::FileSystem::Exists(tf.input_file),
+            "turbine_kynema_fmb_ops: Cannot find Kynema-FMB input file: " +
+                tf.input_file);
+
+        pp.query(
+            "controller_shared_library_path", tf.controller_shared_lib_path);
+        pp.query("controller_input_file", tf.controller_input_file);
+
         // Do Kynema-SGF inputs specific to kynema_fmb turbine
         tf.fluid_density = data.meta().density;
 
@@ -77,9 +88,15 @@ struct ReadInputsOp<TurbineKynemaFMB, SrcTrait>
             tf.dt_ext = tf.dt_cfd;
         }
 
+        // One-way coupling flag for aerodynamic loads
+        pp.query("decouple_structure_from_aero_loading", tf.one_way_coupled);
+
         // Number of beam elements read in from file
         pp.get("num_struct_nodes_blade", tf.num_blade_elem);
         pp.get("num_struct_nodes_tower", tf.num_tower_elem);
+        // Section refinement for blades and tower
+        pp.query("section_ref_blade", tf.section_refinement_blade);
+        pp.query("section_ref_tower", tf.section_refinement_tower);
         // Initial or constant angular rotation speed
         pp.query("rot_speed_radps", tf.rotational_speed);
         if (!pp.contains("rot_speed_radps")) {

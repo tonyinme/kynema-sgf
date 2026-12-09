@@ -96,8 +96,15 @@ DragForcing::DragForcing(const CFDSim& sim)
 {
     amrex::ParmParse pp("DragForcing");
     pp.query("drag_coefficient", m_drag_coefficient);
+    pp.query("terrain_use_original_implementation", m_do_original_terrain);
+    m_limit_terrain_original = m_do_original_terrain;
+    pp.query("terrain_use_original_limiter", m_limit_terrain_original);
+    pp.query("terrain_use_temporal_limiter", m_limit_terrain_temporal);
+    pp.query("max_drag_coefficient", m_cd_max);
+    pp.query("minimum_z0", m_min_z0);
     pp.query("sponge_strength", m_sponge_strength);
-    pp.query("bc_forcing_time_factor", m_forcing_time_factor);
+    pp.query("terrain_forcing_time_factor", m_terrain_time_factor);
+    pp.query("bc_forcing_time_factor", m_bc_time_factor);
     pp.query("sponge_density", m_sponge_density);
     pp.query("sponge_west", m_sponge_west);
     pp.query("sponge_east", m_sponge_east);
@@ -185,59 +192,56 @@ DragForcing::~DragForcing() = default;
 void DragForcing::operator()(
     const int lev, const FieldState fstate, amrex::MultiFab& src_term) const
 {
+    const auto& geom = m_mesh.Geom(lev);
+
     auto const& src_arrs = src_term.arrays();
     auto const& vel_arrs =
         m_velocity.state(field_impl::dof_state(fstate))(lev).const_arrays();
 
-    const int is_terrain =
-        this->m_sim.repo().int_field_exists("terrain_blank") ? 1 : 0;
-    if (is_terrain == 0) {
+    if (!this->m_sim.repo().int_field_exists("terrain_blank")) {
         amrex::Abort("Need terrain blanking variable to use this source term");
     }
+
+    auto const& terrainz0_arrs =
+        this->m_sim.repo().field_exists("terrainz0")
+            ? this->m_sim.repo().get_field("terrainz0")(lev).const_arrays()
+            : amrex::MultiArray4<amrex::Real const>();
+    auto const& damping_arrs =
+        this->m_sim.repo().field_exists("terrain_damping")
+            ? this->m_sim.repo()
+                  .get_field("terrain_damping")(lev)
+                  .const_arrays()
+            : amrex::MultiArray4<amrex::Real const>();
+    auto const& terrain_height_arrs =
+        this->m_sim.repo().field_exists("terrain_height")
+            ? this->m_sim.repo().get_field("terrain_height")(lev).const_arrays()
+            : amrex::MultiArray4<amrex::Real const>();
+
+    auto const& target_vel_arrs = m_terrain_is_waves
+                                      ? (*m_target_vel)(lev).const_arrays()
+                                      : amrex::MultiArray4<amrex::Real const>();
+    auto const& target_lvs_arrs = m_terrain_is_waves
+                                      ? (*m_target_levelset)(lev).const_arrays()
+                                      : amrex::MultiArray4<amrex::Real const>();
+
     auto const& blank_arrs =
         this->m_sim.repo().get_int_field("terrain_blank")(lev).const_arrays();
 
-    const int has_terrain_drag =
-        this->m_sim.repo().int_field_exists("terrain_drag") ? 1 : 0;
-    const int has_terrainz0 =
-        this->m_sim.repo().field_exists("terrainz0") ? 1 : 0;
-    const int has_terrain_damping =
-        this->m_sim.repo().field_exists("terrain_damping") ? 1 : 0;
-    const int has_terrain_height =
-        this->m_sim.repo().field_exists("terrain_height") ? 1 : 0;
-
-    auto const& drag_arrs = has_terrain_drag != 0
+    auto const& drag_arrs = this->m_sim.repo().int_field_exists("terrain_drag")
                                 ? this->m_sim.repo()
                                       .get_int_field("terrain_drag")(lev)
                                       .const_arrays()
                                 : amrex::MultiArray4<int const>();
-    auto const& terrainz0_arrs =
-        has_terrainz0 != 0
-            ? this->m_sim.repo().get_field("terrainz0")(lev).const_arrays()
-            : amrex::MultiArray4<amrex::Real const>();
-    auto const& damping_arrs = has_terrain_damping != 0
-                                   ? this->m_sim.repo()
-                                         .get_field("terrain_damping")(lev)
-                                         .const_arrays()
-                                   : amrex::MultiArray4<amrex::Real const>();
-    auto const& terrain_height_arrs =
-        has_terrain_height != 0
-            ? this->m_sim.repo().get_field("terrain_height")(lev).const_arrays()
-            : amrex::MultiArray4<amrex::Real const>();
 
-    const int is_waves = m_terrain_is_waves ? 1 : 0;
-    const int model_form_drag = m_apply_MOSD ? 1 : 0;
-    auto const& target_vel_arrs = is_waves != 0
-                                      ? (*m_target_vel)(lev).const_arrays()
-                                      : amrex::MultiArray4<amrex::Real const>();
-    auto const& target_lvs_arrs = is_waves != 0
-                                      ? (*m_target_levelset)(lev).const_arrays()
-                                      : amrex::MultiArray4<amrex::Real const>();
-
-    const auto& geom = m_mesh.Geom(lev);
     const auto& dx = geom.CellSizeArray();
     const auto& prob_lo = geom.ProbLoArray();
     const auto& prob_hi = geom.ProbHiArray();
+
+    const amrex::Real* windh = m_windht_d.data();
+    const amrex::Real* uu = m_prof_u_d.data();
+    const amrex::Real* vv = m_prof_v_d.data();
+    const amrex::Real* ww = m_prof_w_d.data();
+
     const amrex::Real drag_coefficient = m_drag_coefficient;
     const amrex::Real sponge_strength = m_sponge_strength;
     const amrex::Real sponge_density = m_sponge_density;
@@ -249,22 +253,21 @@ void DragForcing::operator()(
     const amrex::Real sdist_west = m_sponge_distance_west;
     const amrex::Real sdist_north = m_sponge_distance_north;
     const amrex::Real sdist_south = m_sponge_distance_south;
-    const int sponge_east = m_sponge_east ? 1 : 0;
-    const int sponge_west = m_sponge_west ? 1 : 0;
-    const int sponge_south = m_sponge_south ? 1 : 0;
-    const int sponge_north = m_sponge_north ? 1 : 0;
 
-    const auto& dt = m_time.delta_t();
-    const int is_laminar = m_is_laminar ? 1 : 0;
-    const amrex::Real time_factor = m_forcing_time_factor;
+    const amrex::Real dt = m_time.delta_t();
+    const amrex::Real terrain_time_factor = m_terrain_time_factor;
+    const amrex::Real bc_time_factor = m_bc_time_factor;
     const amrex::Real min_z = m_min_z;
-    const amrex::Real scale_factor = (dx[2] < 1.0_rt) ? 1.0_rt : 1.0_rt / dx[2];
-    const amrex::Real Cd = (is_laminar != 0 && dx[2] < 1)
-                               ? drag_coefficient
-                               : drag_coefficient / dx[2];
+    const amrex::Real min_z0 = m_min_z0;
+    const amrex::Real scale_factor =
+        (m_limit_terrain_original && dx[2] < 1.0_rt) ? 1.0_rt : 1.0_rt / dx[2];
+    const amrex::Real Cd =
+        (m_limit_terrain_original && m_is_laminar && dx[2] < 1.0_rt)
+            ? drag_coefficient
+            : drag_coefficient / dx[2];
     const amrex::Real kappa = m_kappa;
-    const amrex::Real z0_min = 1.0e-4_rt;
-    const amrex::Real cd_max = 1000.0_rt;
+    const amrex::Real cd_max =
+        m_limit_terrain_original ? m_cd_max : constants::LARGE_NUM;
 
     const amrex::Real non_neutral_neighbour =
         (m_wall_het_model == "mol")
@@ -276,14 +279,32 @@ void DragForcing::operator()(
             ? MOData::calc_psi_m(
                   0.5_rt * dx[2] / m_monin_obukhov_length, m_beta_m, m_gamma_m)
             : 0.0_rt;
+
     const int nwvals = static_cast<int>(m_wind_heights.size());
-    const amrex::Real* windh = m_windht_d.data();
-    const amrex::Real* uu = m_prof_u_d.data();
-    const amrex::Real* vv = m_prof_v_d.data();
-    const amrex::Real* ww = m_prof_w_d.data();
+
+    const int has_terrain_drag =
+        this->m_sim.repo().int_field_exists("terrain_drag") ? 1 : 0;
+    const int has_terrainz0 =
+        this->m_sim.repo().field_exists("terrainz0") ? 1 : 0;
+    const int has_terrain_damping =
+        this->m_sim.repo().field_exists("terrain_damping") ? 1 : 0;
+    const int has_terrain_height =
+        this->m_sim.repo().field_exists("terrain_height") ? 1 : 0;
+
+    const int is_waves = m_terrain_is_waves ? 1 : 0;
+    const int model_form_drag = m_apply_MOSD ? 1 : 0;
+    const int sponge_east = m_sponge_east ? 1 : 0;
+    const int sponge_west = m_sponge_west ? 1 : 0;
+    const int sponge_south = m_sponge_south ? 1 : 0;
+    const int sponge_north = m_sponge_north ? 1 : 0;
+
+    const int is_laminar = m_is_laminar ? 1 : 0;
+    const int limit_terrain_temporal = m_limit_terrain_temporal ? 1 : 0;
+    const int do_original_terrain = m_do_original_terrain ? 1 : 0;
 
     amrex::ParallelFor(
         src_term, amrex::IntVect(0), AMREX_SPACEDIM,
+        // NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
         [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k, int n) {
             const amrex::Real x = prob_lo[0] + ((i + 0.5_rt) * dx[0]);
             const amrex::Real y = prob_lo[1] + ((j + 0.5_rt) * dx[1]);
@@ -300,8 +321,10 @@ void DragForcing::operator()(
                 (std::abs(sdist_west) > kynema_sgf::constants::EPS)
                     ? (start_west - x) / (-sdist_west)
                     : 0.0_rt;
-            xi_start = sponge_west * amrex::max<amrex::Real>(xi_start, 0.0_rt);
-            xi_end = sponge_east * amrex::max<amrex::Real>(xi_end, 0.0_rt);
+            xi_start = static_cast<amrex::Real>(sponge_west) *
+                       amrex::max<amrex::Real>(xi_start, 0.0_rt);
+            xi_end = static_cast<amrex::Real>(sponge_east) *
+                     amrex::max<amrex::Real>(xi_end, 0.0_rt);
             const amrex::Real xstart_damping =
                 sponge_strength * xi_start * xi_start;
             const amrex::Real xend_damping = sponge_strength * xi_end * xi_end;
@@ -313,8 +336,10 @@ void DragForcing::operator()(
                 (std::abs(sdist_south) > kynema_sgf::constants::EPS)
                     ? (start_south - y) / (-sdist_south)
                     : 0.0_rt;
-            yi_start = sponge_south * amrex::max<amrex::Real>(yi_start, 0.0_rt);
-            yi_end = sponge_north * amrex::max<amrex::Real>(yi_end, 0.0_rt);
+            yi_start = static_cast<amrex::Real>(sponge_south) *
+                       amrex::max<amrex::Real>(yi_start, 0.0_rt);
+            yi_end = static_cast<amrex::Real>(sponge_north) *
+                     amrex::max<amrex::Real>(yi_end, 0.0_rt);
             const amrex::Real ystart_damping =
                 sponge_strength * yi_start * yi_start;
             const amrex::Real yend_damping = sponge_strength * yi_end * yi_end;
@@ -336,7 +361,8 @@ void DragForcing::operator()(
             amrex::Real bc_forcing_y = 0.0_rt;
             const amrex::Real m =
                 std::sqrt((ux1 * ux1) + (uy1 * uy1) + (uz1 * uz1));
-            if (has_terrain_drag != 0 && drag_arrs[nbx](i, j, k) == 1 &&
+            if (has_terrain_drag != 0 &&
+                amrex::Math::abs(drag_arrs[nbx](i, j, k)) == 1 &&
                 (is_laminar == 0)) {
                 int k_off = -1;
                 if (is_waves != 0) {
@@ -354,10 +380,17 @@ void DragForcing::operator()(
                                     : target_vel_arrs[nbx](i, j, k + k_off, 1);
                 const amrex::Real ux1r = ux1 - wall_u;
                 const amrex::Real uy1r = uy1 - wall_v;
-                const amrex::Real ux2r = vel_arrs[nbx](i, j, k + 1, 0) - wall_u;
-                const amrex::Real uy2r = vel_arrs[nbx](i, j, k + 1, 1) - wall_v;
-                const amrex::Real z0 = amrex::max<amrex::Real>(
-                    terrainz0_arrs[nbx](i, j, k), z0_min);
+                const amrex::Real ux2r =
+                    vel_arrs[nbx](i, j, k + drag_arrs[nbx](i, j, k), 0) -
+                    wall_u;
+                const amrex::Real uy2r =
+                    vel_arrs[nbx](i, j, k + drag_arrs[nbx](i, j, k), 1) -
+                    wall_v;
+                amrex::Real z0 = min_z0;
+                if (has_terrainz0 != 0) {
+                    z0 = amrex::max<amrex::Real>(
+                        terrainz0_arrs[nbx](i, j, k), z0);
+                }
                 const amrex::Real ustar = viscous_drag_calculations(
                     Dxz, Dyz, ux1r, uy1r, ux2r, uy2r, z0, dx[2], kappa,
                     non_neutral_neighbour);
@@ -377,8 +410,8 @@ void DragForcing::operator()(
                     uTarget * uy2r /
                     (kynema_sgf::constants::EPS +
                      std::sqrt((ux2r * ux2r) + (uy2r * uy2r)));
-                bc_forcing_x = -(uxTarget - ux1) / (time_factor * dt);
-                bc_forcing_y = -(uyTarget - uy1) / (time_factor * dt);
+                bc_forcing_x = -(uxTarget - ux1) / (bc_time_factor * dt);
+                bc_forcing_y = -(uyTarget - uy1) / (bc_time_factor * dt);
             }
             amrex::Real target_u = 0.0_rt;
             amrex::Real target_v = 0.0_rt;
@@ -388,8 +421,17 @@ void DragForcing::operator()(
                 target_v = target_vel_arrs[nbx](i, j, k, 1);
                 target_w = target_vel_arrs[nbx](i, j, k, 2);
             }
-            const amrex::Real CdM = amrex::min<amrex::Real>(
-                Cd / (m + kynema_sgf::constants::EPS), cd_max / scale_factor);
+            // Default is temporal implementation
+            amrex::Real CdM_m = 1.0_rt / (terrain_time_factor * dt);
+            if (do_original_terrain != 0) {
+                const amrex::Real CdM = amrex::min<amrex::Real>(
+                    Cd / (m + kynema_sgf::constants::EPS),
+                    cd_max / scale_factor);
+                CdM_m = CdM * m;
+                if (limit_terrain_temporal != 0) {
+                    CdM_m = amrex::min<amrex::Real>(CdM_m, 1.0_rt / dt);
+                }
+            }
 
             const amrex::Real vel_n = vel_arrs[nbx](i, j, k, n);
             const amrex::Real target_n = (n == 0)   ? target_u
@@ -397,21 +439,19 @@ void DragForcing::operator()(
                                                     : target_w;
 
             src_arrs[nbx](i, j, k, n) -=
-                (CdM * m * (vel_n - target_n) * blank_arrs[nbx](i, j, k));
+                (CdM_m * (vel_n - target_n) * blank_arrs[nbx](i, j, k));
 
             if (has_terrain_drag != 0) {
                 amrex::Real drag_force_n = 0.0_rt;
                 if (n == 0) {
-                    drag_force_n = (Dxz * drag_arrs[nbx](i, j, k)) +
-                                   (bc_forcing_x * drag_arrs[nbx](i, j, k));
+                    drag_force_n = Dxz + bc_forcing_x;
                 } else if (n == 1) {
-                    drag_force_n = (Dyz * drag_arrs[nbx](i, j, k)) +
-                                   (bc_forcing_y * drag_arrs[nbx](i, j, k));
+                    drag_force_n = Dyz + bc_forcing_y;
                 } else {
-                    drag_force_n =
-                        CdM * m * (uz1 - target_w) * drag_arrs[nbx](i, j, k);
+                    drag_force_n = CdM_m * (uz1 - target_w);
                 }
-                src_arrs[nbx](i, j, k, n) -= drag_force_n;
+                src_arrs[nbx](i, j, k, n) -=
+                    drag_force_n * amrex::Math::abs(drag_arrs[nbx](i, j, k));
             }
 
             if (sponge_strength > 0.0_rt) {
@@ -422,13 +462,14 @@ void DragForcing::operator()(
                     (1 - blank_arrs[nbx](i, j, k)) *
                     ((xstart_damping + xend_damping + ystart_damping +
                       yend_damping) *
-                     (vel_n - sponge_density * spongeVel_n));
+                     (vel_n - (sponge_density * spongeVel_n)));
             }
 
             if (has_terrain_damping != 0 && n == 2) {
                 src_arrs[nbx](i, j, k, 2) -= damping_arrs[nbx](i, j, k) * uz1;
             }
         });
+    amrex::Gpu::streamSynchronize();
 }
 
 } // namespace kynema_sgf::pde::icns

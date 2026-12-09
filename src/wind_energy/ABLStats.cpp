@@ -51,7 +51,7 @@ void ABLStats::post_init_actions()
     // Get the actual max level (replace -1 and cap high values)
     int finestLevel = m_sim.repo().mesh().finestLevel();
     if (m_max_level >= 0) {
-        m_max_level = std::min(m_max_level, finestLevel);
+        m_max_level = amrex::min<int>(m_max_level, finestLevel);
     } else {
         m_max_level = finestLevel;
     }
@@ -282,7 +282,8 @@ void ABLStats::compute_zi()
         {
             const auto dlo = fabbox.smallEnd();
             const auto dhi = fabbox.bigEnd();
-            AMREX_ALWAYS_ASSERT(dir == 2);
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                dir == 2, "dir = " + std::to_string(dir));
             box2d = amrex::BoxND<2>(
                 amrex::IntVectND<2>(dlo[0], dlo[1]),
                 amrex::IntVectND<2>(dhi[0], dhi[1]));
@@ -341,7 +342,8 @@ void ABLStats::compute_zi()
 #else
         const auto lo = amrex::lbound(fabbox);
         const auto hi = amrex::ubound(fabbox);
-        AMREX_ALWAYS_ASSERT(dir == 2);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            dir == 2, "dir = " + std::to_string(dir));
 #ifdef AMREX_USE_OMP
 #pragma omp parallel for collapse(2) reduction(+ : zi_sum)
 #endif

@@ -175,6 +175,10 @@ void Subvolume::output_actions()
         amrex::MultiFab mf_sv(ba_out, dm, n_out, 0);
         amrex::MultiFab mf_src(ba_src, dm, n_out, 0);
 
+        // Initialize device memory to prevent access to garbage values
+        mf_sv.setVal(0.0_rt);
+        mf_src.setVal(0.0_rt);
+
         amrex::MultiFab mf_all_samelev(
             m_sim.mesh().boxArray(lev), m_sim.mesh().DistributionMap(lev),
             n_out, 0);
@@ -201,6 +205,9 @@ void Subvolume::output_actions()
 
         mf_src.ParallelCopy(mf_all_samelev, 0, 0, n_out, 0, 0);
 
+        // Ensure ParallelCopy data is available on GPU before kernel access
+        amrex::Gpu::streamSynchronize();
+
         for (amrex::MFIter mfi(mf_sv); mfi.isValid(); ++mfi) {
             const amrex::Box& out_box = mfi.validbox();
             const amrex::Box& out_fab_box = mf_sv[mfi].box();
@@ -215,14 +222,17 @@ void Subvolume::output_actions()
                 out_box, n_out,
                 [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
                     const int ii =
-                        src_small[0] + (i - out_small[0]) * stride[0];
+                        src_small[0] + ((i - out_small[0]) * stride[0]);
                     const int jj =
-                        src_small[1] + (j - out_small[1]) * stride[1];
+                        src_small[1] + ((j - out_small[1]) * stride[1]);
                     const int kk =
-                        src_small[2] + (k - out_small[2]) * stride[2];
+                        src_small[2] + ((k - out_small[2]) * stride[2]);
                     out_arr(i, j, k, n) = src_arr(ii, jj, kk, n);
                 });
         }
+
+        // Ensure GPU kernels complete before accessing data
+        amrex::Gpu::streamSynchronize();
 
         std::string sv_label = name + "_" + sv->label();
         std::string subvol_filename =

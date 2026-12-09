@@ -17,14 +17,20 @@ CylinderRefiner::CylinderRefiner(
 
     // Start of the cylinder
     pp.getarr("start", tmp_vec);
-    AMREX_ALWAYS_ASSERT(tmp_vec.size() == AMREX_SPACEDIM);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        tmp_vec.size() == AMREX_SPACEDIM,
+        "tmp_vec.size() = " + std::to_string(tmp_vec.size()) +
+            ", AMREX_SPACEDIM = " + std::to_string(AMREX_SPACEDIM));
     for (int i = 0; i < AMREX_SPACEDIM; ++i) {
         m_start[i] = tmp_vec[i];
     }
 
     // End point of cylinder
     pp.getarr("end", tmp_vec);
-    AMREX_ALWAYS_ASSERT(tmp_vec.size() == AMREX_SPACEDIM);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        tmp_vec.size() == AMREX_SPACEDIM,
+        "tmp_vec.size() = " + std::to_string(tmp_vec.size()) +
+            ", AMREX_SPACEDIM = " + std::to_string(AMREX_SPACEDIM));
     for (int i = 0; i < AMREX_SPACEDIM; ++i) {
         m_end[i] = tmp_vec[i];
     }
@@ -56,7 +62,8 @@ CylinderRefiner::CylinderRefiner(
 void CylinderRefiner::operator()(
     const amrex::Box& bx,
     const amrex::Geometry& geom,
-    const amrex::Array4<amrex::TagBox::TagType>& tag) const
+    const amrex::Array4<amrex::TagBox::TagType>& tag,
+    const tagging::TaggingOperator& op) const
 {
     const auto axis = m_end - m_start;
     const auto start = m_start;
@@ -78,15 +85,20 @@ void CylinderRefiner::operator()(
         // Component along the cylinder axis
         const amrex::Real daxis = pvec & axis;
 
+        bool current_tag = false;
         // Check if the point lies in between the cylinder extents along axis
         if ((daxis >= 0) && (daxis <= magax)) {
             const amrex::Real d2 = (pvec & pvec) - ((daxis * daxis) / magax);
 
             // Check if the cell center lies within the radius specified
             if ((d2 <= outer) && (d2 >= inner)) {
-                tag(i, j, k) = amrex::TagBox::SET;
+                current_tag = true;
             }
         }
+
+        const auto previous_tag = (tag(i, j, k) == amrex::TagBox::SET);
+
+        tag(i, j, k) = tagging::tag_val(previous_tag, current_tag, op);
     });
 }
 

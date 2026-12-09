@@ -46,6 +46,9 @@ struct ActSrcLine : ActSrcType
 
     //! Flag indicating if this is a disk type
     static constexpr bool is_disk = false;
+
+    //! Flag indicating if this is a sector type
+    static constexpr bool is_sector = false;
 };
 
 /** Acutator disk representation.
@@ -58,6 +61,31 @@ struct ActSrcDisk : ActSrcType
 
     static constexpr bool is_line = false;
     static constexpr bool is_disk = true;
+    static constexpr bool is_sector = false;
+};
+
+/** Actuator sector representation.
+ *
+ *  Sector models sweep blade-section loads through the timestep before
+ *  spreading them to the flow.
+ */
+struct ActSrcSector : ActSrcType
+{
+    static std::string identifier() { return "Sector"; }
+
+    static constexpr bool is_line = false;
+    static constexpr bool is_disk = false;
+    static constexpr bool is_sector = true;
+};
+
+/** Composite source representation used by a drone containing sector rotors. */
+struct ActSrcDrone : ActSrcType
+{
+    static std::string identifier() { return ""; }
+
+    static constexpr bool is_line = false;
+    static constexpr bool is_disk = false;
+    static constexpr bool is_sector = false;
 };
 
 using RealList = amrex::Vector<amrex::Real>;
@@ -68,6 +96,16 @@ using TensorList = amrex::Vector<kynema_sgf::vs::Tensor>;
 using TensorSlice = ::kynema_sgf::utils::Slice<kynema_sgf::vs::Tensor>;
 using DeviceVecList = amrex::Gpu::DeviceVector<kynema_sgf::vs::Vector>;
 using DeviceTensorList = amrex::Gpu::DeviceVector<kynema_sgf::vs::Tensor>;
+
+/** Rotor geometry exposed to actuator-following mesh refinement. */
+struct ActuatorRefinementGeometry
+{
+    std::string label;
+    vs::Vector center{vs::Vector::zero()};
+    vs::Vector normal{vs::Vector::khat()};
+    amrex::Real rotor_radius{0.0_rt};
+    amrex::Real epsilon_max{0.0_rt};
+};
 
 /** Actuator data at each node for an actuator component.
  *
@@ -171,6 +209,10 @@ struct ActInfo
     //! Flag indicating whether this process requires velocities sampled at
     //! actuator point
     bool sample_vel_in_proc{false};
+
+    //! Force coordination must also reach ranks newly entered by moving
+    //! sources.
+    bool force_update_all_ranks{false};
 
     ActInfo(std::string label_in, const int id_in)
         : label(std::move(label_in)), id(id_in)

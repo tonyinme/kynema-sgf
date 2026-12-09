@@ -2,6 +2,7 @@
 #include "src/wind_energy/ABL.H"
 #include "src/utilities/tagging/RefinementCriteria.H"
 #include "src/equation_systems/PDEBase.H"
+#include "src/boundary_conditions/BCInterface.H"
 #include "src/turbulence/TurbulenceModel.H"
 #include "src/equation_systems/SchemeTraits.H"
 #include "src/utilities/IOManager.H"
@@ -9,8 +10,36 @@
 #include "src/overset/OversetManager.H"
 #include "AMReX_ParmParse.H"
 #include "AMReX_REAL.H"
+#include <sstream>
 
 using namespace amrex::literals;
+
+namespace {
+void print_grid_summary_with_total(amrex::AmrCore& core, int finest_level)
+{
+    // Get AMReX's per-level summary, remove trailing \n, and append
+    // summary of summed quantities
+    std::ostringstream oss;
+    core.printGridSummary(oss, 0, finest_level);
+    std::string s = oss.str();
+    while (!s.empty() && (s.back() == '\n' || s.back() == ' ' ||
+                          s.back() == '\t' || s.back() == '\r')) {
+        s.pop_back();
+    }
+
+    long total_grids = 0;
+    long long total_cells = 0;
+    for (int lev = 0; lev <= finest_level; ++lev) {
+        const auto& ba = core.boxArray(lev);
+        total_grids += static_cast<long>(ba.size());
+        total_cells += static_cast<long long>(ba.numPts());
+    }
+
+    amrex::Print() << s << '\n'
+                   << "  Total     " << total_grids << " grids  " << total_cells
+                   << " cells\n\n";
+}
+} // namespace
 
 incflo::incflo()
     : m_sim(*this)
@@ -65,7 +94,14 @@ void incflo::init_mesh()
         amrex::Print() << "done" << '\n';
         if (amrex::ParallelDescriptor::IOProcessor()) {
             amrex::Print() << "Grid summary: " << '\n';
-            printGridSummary(amrex::OutStream(), 0, finest_level);
+            print_grid_summary_with_total(*this, finest_level);
+
+            amrex::Print() << "Cell aspect ratio (dy/dx  dx/dz  dy/dz): ";
+            auto dx = m_sim.mesh().Geom(0).CellSize(0);
+            auto dy = m_sim.mesh().Geom(0).CellSize(1);
+            auto dz = m_sim.mesh().Geom(0).CellSize(2);
+            amrex::Print() << dy / dx << "  " << dx / dz << "  " << dy / dz
+                           << "\n\n";
         }
     } else {
         // Read starting configuration from chk file.
@@ -83,7 +119,14 @@ void incflo::init_mesh()
 
         if (amrex::ParallelDescriptor::IOProcessor()) {
             amrex::Print() << "Grid summary: " << '\n';
-            printGridSummary(amrex::OutStream(), 0, finest_level);
+            print_grid_summary_with_total(*this, finest_level);
+
+            amrex::Print() << "Cell aspect ratio (dy/dx  dx/dz  dy/dz): ";
+            auto dx = m_sim.mesh().Geom(0).CellSize(0);
+            auto dy = m_sim.mesh().Geom(0).CellSize(1);
+            auto dz = m_sim.mesh().Geom(0).CellSize(2);
+            amrex::Print() << dy / dx << "  " << dx / dz << "  " << dy / dz
+                           << "\n\n";
         }
     }
 }
@@ -116,6 +159,9 @@ void incflo::init_kynema_sgf_modules()
     for (auto& fb : m_sim.field_boundaries()) {
         fb->post_init_actions();
     }
+
+    kynema_sgf::BCIface::validate_inflow_values(
+        m_repo, m_sim.field_boundary_manager());
 
     icns().initialize();
     for (auto& eqn : scalar_eqns()) {
@@ -179,6 +225,9 @@ void incflo::InitData()
 
     init_mesh();
     init_kynema_sgf_modules();
+
+    m_time.set_wall_start_time();
+
     prepare_for_time_integration();
 }
 
@@ -200,7 +249,7 @@ bool incflo::regrid_and_update()
         amrex::Print() << "time elapsed = " << rend << '\n';
         if (amrex::ParallelDescriptor::IOProcessor()) {
             amrex::Print() << "Grid summary: " << '\n';
-            printGridSummary(amrex::OutStream(), 0, finest_level);
+            print_grid_summary_with_total(*this, finest_level);
         }
 
         // update mesh map
@@ -350,11 +399,22 @@ void incflo::Evolve()
                       "========================\n"
                    << '\n';
 
-    // Output at final time
-    if (m_time.write_last_plot_file()) {
+    if (m_time.exceed_max_wall_time()) {
+        amrex::Print() << "Simulation stopped: Maximum wall clock time exceeded"
+                       << '\n';
+    }
+
+    if (m_time.stop_requested()) {
+        amrex::Print() << "Simulation stopped: " << m_time.stop_reason()
+                       << '\n';
+    }
+
+    // Output at final time. A requested stop leaves output behind even when
+    // no output interval was configured; see SimTime::write_final_plot_file()
+    if (m_time.write_final_plot_file()) {
         m_sim.io_manager().write_plot_file();
     }
-    if (m_time.write_last_checkpoint()) {
+    if (m_time.write_final_checkpoint()) {
         m_sim.io_manager().write_checkpoint_file();
     }
     m_sim.post_manager().final_output();
@@ -465,6 +525,10 @@ void incflo::init_physics_and_pde()
 
     // Post-processing actions that need to declare fields
     m_sim.post_manager().pre_init_actions();
+
+    kynema_sgf::BCIface::validate_inflow_values(
+        m_repo, m_sim.field_boundary_manager(),
+        kynema_sgf::InflowValidationStage::configuration);
 }
 
 void incflo::ErrorEst(

@@ -1,5 +1,5 @@
-#include <AMReX_Orientation.H>
-
+#include "AMReX_Orientation.H"
+#include "AMReX_Gpu.H"
 #include "src/equation_systems/tke/source_terms/KransAxell.H"
 #include "src/CFDSim.H"
 #include "src/turbulence/TurbulenceModel.H"
@@ -92,6 +92,7 @@ void KransAxell::operator()(
         m_ref_theta_scratch = m_sim.repo().create_scratch_field(1, 0);
     }
     m_transport.ref_theta_fill(lev, (*m_ref_theta_scratch)(lev));
+    amrex::Gpu::streamSynchronize();
 
     const auto& geom = m_mesh.Geom(lev);
     const auto& problo = geom.ProbLoArray();
@@ -152,7 +153,7 @@ void KransAxell::operator()(
                 const amrex::Real rans_b = amrex::max<amrex::Real>(hf, 0.0_rt) *
                                            kappa * z / utils::powi(Cmu, 3);
                 const amrex::Real tke_exact = std::pow(
-                    ustar * ustar * ustar / (Cmu * Cmu * Cmu) + rans_b,
+                    (ustar * ustar * ustar / (Cmu * Cmu * Cmu)) + rans_b,
                     2.0_rt / 3.0_rt);
                 bcforcing = (tke_exact - tke_arr(i, j, k)) / (time_factor * dt);
             }
@@ -216,7 +217,7 @@ void KransAxell::operator()(
                 const amrex::Real rans_b = amrex::max<amrex::Real>(hf, 0.0_rt) *
                                            kappa * z / utils::powi(Cmu, 3);
                 const amrex::Real tke_exact = std::pow(
-                    ustar * ustar * ustar / (Cmu * Cmu * Cmu) + rans_b,
+                    (ustar * ustar * ustar / (Cmu * Cmu * Cmu)) + rans_b,
                     2.0_rt / 3.0_rt);
                 const amrex::Real terrainforcing =
                     (tke_exact - tke_arr(i, j, k)) / (time_factor * dt);
@@ -229,7 +230,7 @@ void KransAxell::operator()(
                 const amrex::Real uz = vel(i, j, k, 2);
                 m = std::sqrt((ux * ux) + (uy * uy) + (uz * uz));
                 const amrex::Real Cd = amrex::min<amrex::Real>(
-                    10.0_rt / (dx[2] * m + kynema_sgf::constants::EPS),
+                    10.0_rt / ((dx[2] * m) + kynema_sgf::constants::EPS),
                     100.0_rt / dx[2]);
                 const amrex::Real dragforcing = -Cd * m * tke_arr(i, j, k, 0);
                 z = amrex::max<amrex::Real>(
@@ -329,6 +330,7 @@ void KransAxell::operator()(
                 });
         }
     }
+    amrex::Gpu::streamSynchronize();
 }
 
 } // namespace kynema_sgf::pde::tke
