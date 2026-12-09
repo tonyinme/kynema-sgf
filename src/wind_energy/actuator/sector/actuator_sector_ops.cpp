@@ -85,6 +85,14 @@ amrex::Real timestep_width(const CFDSim& sim)
     return amrex::max(dt, 0.0_rt);
 }
 
+amrex::Real sample_time(const CFDSim& sim)
+{
+    // The actuator samples u^n before the step (Actuator::pre_advance_work),
+    // so sample positions and the basis that resolves the sampled velocity
+    // both use the pose at t^n.
+    return sim.time().current_time();
+}
+
 void build_radial_grid(ActuatorSectorData& meta)
 {
     const int dense_n = 20000;
@@ -230,17 +238,21 @@ void update_midpoint_sample_points(ActuatorSector::DataType& data)
     auto& meta = data.meta();
     auto& grid = data.grid();
     const auto& time = data.sim().time();
-    // Velocity is sampled at the temporal midpoint, matching the actuator-line
-    // convention used elsewhere in the code. The resulting sampled velocity is
-    // then used by ComputeForceOp for this step.
+    // Velocity is sampled at the blade pose at t^n, the time of the sampled
+    // field u^n (see sample_time). Sampling at the step midpoint placed the
+    // sample half a step ahead of the blade's own induced-velocity field, in
+    // its bound-vortex upwash, which biased the sampled inflow low. The
+    // resulting sampled velocity is used by ComputeForceOp for this step,
+    // which resolves it in the blade basis at the same time.
     const amrex::Real tmid = 0.5_rt * (time.current_time() + time.new_time());
-    const auto orientation = meta.body_motion->orientation(tmid);
+    const amrex::Real tsample = sample_time(data.sim());
+    const auto orientation = meta.body_motion->orientation(tsample);
     meta.center =
-        meta.body_motion->position(tmid) + (orientation & meta.body_offset);
+        meta.body_motion->position(tsample) + (orientation & meta.body_offset);
     meta.translation_velocity = meta.body_motion->translation_velocity(tmid);
     meta.rotor_angular_velocity = meta.body_motion->angular_velocity(tmid);
     meta.omega = meta.rotor_motion->omega(meta.rotor_index, tmid);
-    meta.azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tmid);
+    meta.azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tsample);
     meta.delta_azimuth =
         meta.rotor_motion->azimuth(meta.rotor_index, time.new_time()) -
         meta.rotor_motion->azimuth(meta.rotor_index, time.current_time());
@@ -905,13 +917,20 @@ void ComputeForceOp<ActuatorSector, ActSrcSector>::operator()(
     const amrex::Real t0 = time.current_time();
     const amrex::Real dt = sector::timestep_width(data.sim());
     const amrex::Real tmid = t0 + (0.5_rt * dt);
-    // Aerodynamic loads use the same midpoint pose as the CFD velocity samples.
-    const amrex::Real mid_theta =
-        meta.rotor_motion->azimuth(meta.rotor_index, tmid);
+    // The sampled velocity is resolved in the blade basis at the sample time
+    // (t^n, the pose used by update_midpoint_sample_points), so the sample, the
+    // blade velocity and the basis are consistent. The midpoint pose is kept
+    // for the reported hub center and rotor speed; the swept projection below
+    // re-evaluates the pose at every quadrature time.
+    const amrex::Real ts = sector::sample_time(data.sim());
+    const amrex::Real sample_theta =
+        meta.rotor_motion->azimuth(meta.rotor_index, ts);
+    const auto sample_orientation = meta.body_motion->orientation(ts);
+    const auto sample_hub_offset = sample_orientation & meta.body_offset;
+    const auto body_velocity = meta.body_motion->translation_velocity(ts);
+    const auto body_angular_velocity = meta.body_motion->angular_velocity(ts);
     const auto mid_orientation = meta.body_motion->orientation(tmid);
     const auto body_position = meta.body_motion->position(tmid);
-    const auto body_velocity = meta.body_motion->translation_velocity(tmid);
-    const auto body_angular_velocity = meta.body_motion->angular_velocity(tmid);
     const auto hub_offset = mid_orientation & meta.body_offset;
     meta.center = body_position + hub_offset;
     meta.omega = meta.rotor_motion->omega(meta.rotor_index, tmid);
@@ -942,13 +961,14 @@ void ComputeForceOp<ActuatorSector, ActSrcSector>::operator()(
             vs::Vector e_theta;
             vs::Vector e_normal;
             sector::blade_basis(
-                mid_theta + phase, mid_orientation, e_r, e_theta, e_normal);
+                sample_theta + phase, sample_orientation, e_r, e_theta,
+                e_normal);
 
             const auto rel_pos = e_r * meta.radius[ir];
             // Rigid-body rotation acts about the drone center, so the lever arm
             // includes both the rotor hub offset and blade-section radius.
             const auto frame_vel =
-                body_angular_velocity ^ (hub_offset + rel_pos);
+                body_angular_velocity ^ (sample_hub_offset + rel_pos);
             const auto spin_vel = e_theta * (meta.omega * meta.radius[ir]);
             const auto blade_vel = body_velocity + frame_vel + spin_vel;
             const auto rel_wind = grid.vel[ip] - blade_vel;

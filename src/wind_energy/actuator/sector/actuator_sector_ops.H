@@ -59,6 +59,9 @@ void build_gaussian_table(ActuatorSectorData& meta);
 
 amrex::Real timestep_width(const CFDSim& sim);
 
+//! Time of the blade pose used to sample and resolve the CFD velocity (t^n)
+amrex::Real sample_time(const CFDSim& sim);
+
 ActuatorRefinementGeometry refinement_geometry(
     const ActuatorSectorData& meta, const std::string& label, amrex::Real time);
 
